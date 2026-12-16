@@ -6,3 +6,11 @@ use Illuminate\Support\Facades\Route;
 Route::get('/user', function (Request $request) {
     return $request->user();
 })->middleware('auth:sanctum');
+
+Route::get('/test', function () {
+    return response()->json([
+        'application' => 'WolloGate',
+        'status' => 'success',
+        'message' => 'WolloGate API is working!'
+    ]);
+});
