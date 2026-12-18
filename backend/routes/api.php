@@ -9,8 +9,10 @@ Route::get('/user', function (Request $request) {
 
 Route::get('/test', function () {
     return response()->json([
-        'application' => 'WolloGate',
+        'application' => config('app.name', 'WolloGate'),
         'status' => 'success',
-        'message' => 'WolloGate API is working!'
+        'message' => 'WolloGate API is working!',
+        'timezone' => config('app.timezone'),
+        'timestamp' => now()->toIso8601String(),
     ]);
 });
