@@ -3,6 +3,11 @@ import { API_BASE_URL } from './api';
 const DEVICE_TOKEN_KEY = 'wollogate_device_token';
 
 export function getDeviceToken() {
+  const envToken = (import.meta.env.VITE_CHECKPOINT_DEVICE_TOKEN || '').trim();
+  if (envToken) {
+    return envToken;
+  }
+
   return window.localStorage.getItem(DEVICE_TOKEN_KEY) || '';
 }
 
