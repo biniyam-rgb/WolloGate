@@ -85,19 +85,25 @@
 ## 4. Updated Core Workflows
 
 ### 4.1 Checkpoint Device Registration & Pairing (System Administrator)
-1. Admin creates or verifies checkpoints (`Main Gate`, `North Gate`, `South Gate`).
-2. Admin registers a checkpoint device (e.g., `DEVICE-001` assigned to `Main Gate`).
-3. Backend generates a secure random credential, stores `token_hash`, and returns the plain credential **once**.
-4. The dedicated checkpoint computer is paired with that credential and opened to the permanently ready **Shared Checkpoint Interface** showing `Main Gate (DEVICE-001)`.
-5. If a device is lost, replaced, or reassigned, the Admin deactivates it or rotates its credential — immediately invalidating the old credential on the next request.
+1. Each checkpoint has **one active registered computer** (one screen and one barcode scanner).
+2. Admin creates or verifies checkpoints (`Main Gate`, `North Gate`, `South Gate`).
+3. Admin registers a checkpoint device (e.g., `DEVICE-001` assigned to `Main Gate`). If a checkpoint already has an active device, the existing device must be deactivated or reassigned first.
+4. Backend generates a secure random credential, stores `token_hash`, and returns the plain credential **once**.
+5. An Admin/IT technician pairs the dedicated checkpoint computer once via `/checkpoint/setup` (or pre-configured environment token). Security Officers never enter device credentials or log in individually.
+6. The gate computer remains permanently open at `/checkpoint`, displaying `Main Gate (DEVICE-001)` with no credential prompt or unpair control exposed to Security Officers.
+7. If a device is lost, replaced, or reassigned, the Admin deactivates it or rotates its credential — immediately invalidating the old credential on the next request.
 
-### 4.2 Shared Checkpoint Scanning Workflow (Student Entry)
-1. Screen stays open with the barcode input focused and ready for the next scan.
-2. Security Officer scans the student ID card barcode (or enters the student ID manually if unreadable).
-3. Frontend sends `{ scanned_value }` + device credential header to Laravel.
-4. Laravel validates the device -> resolves `checkpoint_id` & `checkpoint_device_id` -> parses student ID -> returns student details, official photo, and academic eligibility automatically.
-5. Officer visually confirms the person matches the photo and records the verification outcome (`entry_allowed`, `entry_denied`, `identity_mismatch`, `manual_verification_required`, etc.).
-6. Backend saves `student_verifications` automatically with `student_id`, `checkpoint_id`, `checkpoint_device_id`, `verification_type = 'student'`, `direction = 'entry'`, `verified_at`, `result`, and notes (`officer_id = null`), then resets the screen ready for the next person.
+### 4.2 Shared Checkpoint Scanning Workflow (Student Entry Only)
+1. **Single Screen & Ready State:** Each checkpoint uses only **one** screen (no separate student-facing display and no individual Security Officer login or dashboard). The barcode input remains focused and ready for scanning.
+2. **Barcode Scan or Manual Search:**
+   - **Primary (`method = 'barcode'`):** Security Officer scans the student's existing university ID barcode.
+   - **Fallback (`method = 'manual_search'`):** If the barcode cannot be read, the officer searches manually by university ID number using the exact same backend authorization checks.
+3. **Display & Officer Review:** Laravel validates the device credential -> resolves `checkpoint_id` & `checkpoint_device_id` server-side -> retrieves the student's details, official photo, and academic eligibility status automatically on the same screen.
+4. **Two-Button Entry Decision:** Security Officer makes the final entry decision using two buttons:
+   - **Allow Entry** -> records successful entry (`result = 'entry_allowed'`).
+   - **Reject Entry** -> records rejected entry (`result = 'entry_denied'`, with optional rejection note).
+5. **Immutable Entry Record (No Student Exit Verification):** WolloGate handles **student entry verification only** (`verification_type = 'student'`, `direction = 'entry'`). Every decision saves the student reference (if found), `checkpoint_id`, `checkpoint_device_id`, `verified_at`, identification `method` (`barcode` or `manual_search`), and decision (`officer_id = null`).
+6. **Post-Decision Auto-Reset (4–5 Seconds):** The same screen displays a clear green success or red rejection confirmation message, then automatically resets after ~4–5 seconds to the scanning-ready state for the next student.
 
 ### 4.3 Shared Checkpoint Workflow (Computer Exit & Return)
 1. Security Officer scans or searches the laptop serial number on the open checkpoint terminal.
@@ -148,7 +154,7 @@ When Phase 2 is updated and approved, the schema changes from the earlier office
 
 ### Checkpoint Device-Authenticated Endpoints (`auth.device` — Shared Gate Interface only)
 - **Device Identity/Status:** `GET /api/checkpoint/status` (returns assigned checkpoint name/code and device status; returns `401/403` if deactivated)
-- **Student Verification:** `POST /api/checkpoint/student-verifications/lookup`, `POST /api/checkpoint/student-verifications`
+- **Student Verification (Entry Only):** `POST /api/checkpoint/student-verifications/lookup` (`query`, `method`: `barcode` | `manual_search`), `POST /api/checkpoint/student-verifications` (`decision`: `allow` | `reject`, `method`: `barcode` | `manual_search`)
 - **Computer Exit/Return:** `POST /api/checkpoint/computer-movements/lookup`, `POST /api/checkpoint/computer-movements/exit`, `POST /api/checkpoint/computer-movements/return`
 - **Protected Owner/Student Photo Stream (Device-Scoped):** `GET /api/checkpoint/photos/{type}/{id}` (only served for verified lookup contexts)
 - **Visitors (Gate):** `GET /api/checkpoint/visitors/active`, `POST /api/checkpoint/visitors/check-in`, `POST /api/checkpoint/visitors/{visit}/check-out`
