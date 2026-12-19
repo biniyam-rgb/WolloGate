@@ -2,10 +2,15 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute';
 import { AuthProvider } from './context/AuthProvider';
 import ChangePasswordPage from './pages/ChangePasswordPage';
+import CheckpointManagementPage from './pages/CheckpointManagementPage';
+import CheckpointSetupPage from './pages/CheckpointSetupPage';
 import CheckpointTerminalPage from './pages/CheckpointTerminalPage';
 import DashboardPage from './pages/DashboardPage';
 import LoginPage from './pages/LoginPage';
+import ReconciliationPage from './pages/ReconciliationPage';
 import StaffManagementPage from './pages/StaffManagementPage';
+import StudentImportPage from './pages/StudentImportPage';
+import StudentsPage from './pages/StudentsPage';
 
 function App() {
   return (
@@ -14,11 +19,12 @@ function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/checkpoint" element={<CheckpointTerminalPage />} />
+          <Route path="/checkpoint/setup" element={<CheckpointSetupPage />} />
 
           <Route
             path="/dashboard"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute title="Overview" badge="All checkpoints · Today">
                 <DashboardPage />
               </ProtectedRoute>
             }
@@ -26,15 +32,59 @@ function App() {
           <Route
             path="/staff"
             element={
-              <ProtectedRoute permission="staff.manage">
+              <ProtectedRoute permission="staff.manage" title="Staff accounts">
                 <StaffManagementPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/checkpoints"
+            element={
+              <ProtectedRoute
+                permission={['checkpoints.manage', 'checkpoint_devices.manage']}
+                title="Checkpoints & gate terminals"
+              >
+                <CheckpointManagementPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/students"
+            element={
+              <ProtectedRoute
+                permission={['students.view', 'students.manage']}
+                title="Students & staff owners"
+              >
+                <StudentsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/reconciliation"
+            element={
+              <ProtectedRoute
+                permission="students.manage"
+                title="Record reconciliation"
+              >
+                <ReconciliationPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/imports"
+            element={
+              <ProtectedRoute
+                permission={['students.import', 'students.import_assigned']}
+                title="Student data import"
+              >
+                <StudentImportPage />
               </ProtectedRoute>
             }
           />
           <Route
             path="/account/password"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute title="Account security">
                 <ChangePasswordPage />
               </ProtectedRoute>
             }
