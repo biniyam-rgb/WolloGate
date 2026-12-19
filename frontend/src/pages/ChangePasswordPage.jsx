@@ -103,7 +103,7 @@ export default function ChangePasswordPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+            className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
           >
             {submitting ? 'Updating...' : 'Update Password'}
           </button>

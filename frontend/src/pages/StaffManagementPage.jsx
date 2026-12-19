@@ -180,12 +180,9 @@ export default function StaffManagementPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Staff Accounts</h2>
-          <p className="text-sm text-slate-600">
-            Manage interactive accounts for System Administrators and IT Officers. (Security Officers use shared checkpoint terminals.)
-          </p>
-        </div>
+        <p className="text-sm text-slate-600">
+          Manage interactive accounts for System Administrators and IT Officers. (Security Officers use shared checkpoint terminals.)
+        </p>
 
         <button
           type="button"
@@ -195,7 +192,7 @@ export default function StaffManagementPage() {
               setCreateForm((prev) => ({ ...prev, role_id: String(roles[0].id) }));
             }
           }}
-          className="rounded-lg bg-sky-600 hover:bg-sky-700 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+          className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
         >
           {showCreate ? 'Close Form' : '+ Add Staff Account'}
         </button>
@@ -302,7 +299,7 @@ export default function StaffManagementPage() {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-sky-600 hover:bg-sky-700 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+              className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
             >
               Create Account
             </button>
@@ -313,7 +310,7 @@ export default function StaffManagementPage() {
       {editingUser && (
         <form
           onSubmit={handleEditSubmit}
-          className="rounded-xl bg-white p-6 border border-sky-300 shadow-sm space-y-4"
+          className="rounded-xl bg-white p-6 border border-[#2f5d8c] shadow-sm space-y-4"
         >
           <h3 className="text-base font-semibold text-slate-900">
             Edit Staff: {editingUser.name}
@@ -377,7 +374,7 @@ export default function StaffManagementPage() {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-sky-600 hover:bg-sky-700 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+              className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
             >
               Save Changes
             </button>
@@ -504,7 +501,7 @@ export default function StaffManagementPage() {
                         <button
                           type="button"
                           onClick={() => startEdit(staff)}
-                          className="text-xs font-medium text-sky-700 hover:underline cursor-pointer"
+                          className="text-xs font-medium text-[#0f2942] hover:underline cursor-pointer"
                         >
                           Edit
                         </button>

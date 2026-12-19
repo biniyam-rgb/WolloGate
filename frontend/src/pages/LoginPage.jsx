@@ -8,7 +8,6 @@ export default function LoginPage() {
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [remember, setRemember] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,7 +21,7 @@ export default function LoginPage() {
     setSubmitting(true);
 
     try {
-      await login({ login: identifier, password, remember });
+      await login({ login: identifier, password });
       navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err.message || 'Sign in failed.');
@@ -32,90 +31,106 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md space-y-6">
-        <div className="text-center">
-          <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-xl bg-slate-900 text-white font-bold text-lg shadow-sm">
-            WG
-          </div>
-          <h1 className="mt-3 text-2xl font-bold text-slate-900">WolloGate Portal</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Sign in for System Administrators and IT Officers
+    <div className="min-h-screen w-full grid md:grid-cols-2">
+      <section className="bg-[#0f2942] text-white flex flex-col items-center justify-center text-center px-10 py-14">
+        <div className="max-w-md flex flex-col items-center space-y-6">
+          <img
+            src="/wollo-university-logo.png"
+            alt="Wollo University Seal"
+            className="h-32 w-32 rounded-full object-cover shadow-lg"
+          />
+
+          <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight">
+            Wollo<span className="text-[#f5b700]">Gate</span>
+          </h1>
+
+          <p className="text-base sm:text-lg text-slate-200 leading-relaxed">
+            Campus access and personal computer management for Wollo University.
           </p>
         </div>
+      </section>
 
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-xl bg-white p-6 shadow-sm border border-slate-200 space-y-4"
-        >
-          {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-              {error}
+      <section className="bg-[#f4f6f9] flex flex-col items-center justify-center px-6 py-12 sm:px-10">
+        <div className="w-full max-w-lg space-y-5">
+          <form
+            onSubmit={handleSubmit}
+            className="rounded-2xl bg-white p-8 sm:p-11 shadow-sm border border-slate-200 space-y-5"
+          >
+            <div>
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
+                Staff sign in
+              </h2>
+              <p className="mt-1.5 text-sm text-slate-500">
+                Use the account given to you by the system administrator.
+              </p>
             </div>
-          )}
 
-          <div>
-            <label htmlFor="login-identifier" className="block text-sm font-medium text-slate-700">
-              Username or Email
-            </label>
-            <input
-              id="login-identifier"
-              type="text"
-              required
-              autoComplete="username"
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="admin or admin@wollogate.edu.et"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-            />
-          </div>
+            {error && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                {error}
+              </div>
+            )}
 
-          <div>
-            <label htmlFor="login-password" className="block text-sm font-medium text-slate-700">
-              Password
-            </label>
-            <input
-              id="login-password"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-            />
-          </div>
+            <div>
+              <label
+                htmlFor="login-identifier"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-500"
+              >
+                Email or Username
+              </label>
+              <input
+                id="login-identifier"
+                type="text"
+                required
+                autoComplete="username"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-base text-slate-900 focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15"
+              />
+            </div>
 
-          <label className="flex items-center gap-2 text-sm text-slate-600">
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(e) => setRemember(e.target.checked)}
-              className="rounded border-slate-300"
-            />
-            Keep me signed in on this trusted computer
-          </label>
+            <div>
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-500"
+              >
+                Password
+              </label>
+              <input
+                id="login-password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-base text-slate-900 focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15"
+              />
+            </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-white transition cursor-pointer"
-          >
-            {submitting ? 'Signing in...' : 'Sign In'}
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full rounded-xl bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 px-5 py-3.5 text-base font-semibold text-white transition cursor-pointer"
+            >
+              {submitting ? 'Signing in...' : 'Sign in'}
+            </button>
 
-        <div className="rounded-xl bg-white p-4 border border-slate-200 text-center space-y-2">
-          <p className="text-xs text-slate-600">
-            <strong>Security Officers at campus gates</strong> do not log in individually.
+            <p className="text-center text-sm text-slate-500 pt-1">
+              Forgot your password? Contact your administrator.
+            </p>
+          </form>
+
+          <p className="text-center text-xs text-slate-500">
+            Security Officer at a campus gate?{' '}
+            <Link
+              to="/checkpoint"
+              className="font-semibold text-[#0f2942] hover:underline"
+            >
+              Open Shared Checkpoint Terminal &rarr;
+            </Link>
           </p>
-          <Link
-            to="/checkpoint"
-            className="inline-block text-sm font-semibold text-sky-700 hover:text-sky-800"
-          >
-            Open Shared Checkpoint Terminal &rarr;
-          </Link>
         </div>
-      </div>
+      </section>
     </div>
   );
 }
