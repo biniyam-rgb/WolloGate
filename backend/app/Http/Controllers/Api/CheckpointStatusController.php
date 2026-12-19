@@ -33,6 +33,8 @@ class CheckpointStatusController extends Controller
                 'type' => $checkpoint->type,
                 'is_active' => $checkpoint->is_active,
             ],
+            'server_time' => now()->toIso8601String(),
+            'timezone' => config('app.timezone'),
         ]);
     }
 }
