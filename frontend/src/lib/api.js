@@ -17,13 +17,20 @@ export function getCookie(name) {
 }
 
 export async function ensureCsrfCookie() {
-  const response = await fetch(`${API_BASE_URL}/sanctum/csrf-cookie`, {
-    method: 'GET',
-    credentials: 'include',
-    headers: {
-      Accept: 'application/json',
-    },
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}/sanctum/csrf-cookie`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+      },
+    });
+  } catch {
+    const err = new Error('Network unavailable. Unable to reach WolloGate server.');
+    err.isNetworkError = true;
+    throw err;
+  }
 
   if (!response.ok) {
     throw new Error(`Failed to obtain CSRF cookie (HTTP ${response.status})`);
@@ -42,7 +49,6 @@ export async function apiRequest(path, options = {}) {
     ...options.headers,
   };
 
-  // Sanctum SPA auth requires X-XSRF-TOKEN on state-changing requests.
   if (!SAFE_METHODS.has(method)) {
     let csrfToken = getCookie('XSRF-TOKEN');
     if (!csrfToken) {
@@ -54,12 +60,20 @@ export async function apiRequest(path, options = {}) {
   }
 
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
-    ...options,
-    method,
-    credentials: 'include',
-    headers,
-  });
+  let response;
+
+  try {
+    response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
+      ...options,
+      method,
+      credentials: 'include',
+      headers,
+    });
+  } catch {
+    const err = new Error('Network unavailable. Check connection to WolloGate server.');
+    err.isNetworkError = true;
+    throw err;
+  }
 
   const contentType = response.headers.get('content-type') || '';
   const data = contentType.includes('application/json')
