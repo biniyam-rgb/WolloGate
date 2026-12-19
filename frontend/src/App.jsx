@@ -1,48 +1,50 @@
-import { useEffect, useState } from 'react';
-import { API_BASE_URL, apiRequest, ensureCsrfCookie } from './lib/api';
-import './App.css';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import ProtectedRoute from './components/ProtectedRoute';
+import { AuthProvider } from './context/AuthProvider';
+import ChangePasswordPage from './pages/ChangePasswordPage';
+import CheckpointTerminalPage from './pages/CheckpointTerminalPage';
+import DashboardPage from './pages/DashboardPage';
+import LoginPage from './pages/LoginPage';
+import StaffManagementPage from './pages/StaffManagementPage';
 
 function App() {
-  const [apiData, setApiData] = useState(null);
-  const [csrfReady, setCsrfReady] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-
-    async function verifyPhaseOneConnection() {
-      try {
-        const [testResponse, xsrfToken] = await Promise.all([
-          apiRequest('/api/test'),
-          ensureCsrfCookie(),
-        ]);
-
-        if (!active) return;
-        setApiData(testResponse);
-        setCsrfReady(Boolean(xsrfToken));
-      } catch (err) {
-        if (!active) return;
-        setError(err.message || 'Unable to reach WolloGate API');
-      }
-    }
-
-    verifyPhaseOneConnection();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
   return (
-    <div>
-      <h1>WolloGate</h1>
-      <p>Phase 1 Environment Readiness Check</p>
-      <p>API Target: {API_BASE_URL}</p>
-      <p>Sanctum CSRF Cookie: {csrfReady ? 'Ready' : 'Waiting / Not Set'}</p>
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/checkpoint" element={<CheckpointTerminalPage />} />
 
-      {apiData && <pre>{JSON.stringify(apiData, null, 2)}</pre>}
-      {error && <p>Error: {error}</p>}
-    </div>
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/staff"
+            element={
+              <ProtectedRoute permission="staff.manage">
+                <StaffManagementPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/account/password"
+            element={
+              <ProtectedRoute>
+                <ChangePasswordPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
 
