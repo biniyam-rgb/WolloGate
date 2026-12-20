@@ -2,13 +2,13 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CheckpointController;
-use App\Http\Controllers\Api\CheckpointDeviceController;
-use App\Http\Controllers\Api\CheckpointStatusController;
+use App\Http\Controllers\Api\ComputerController;
 use App\Http\Controllers\Api\ReconciliationController;
 use App\Http\Controllers\Api\StaffController;
 use App\Http\Controllers\Api\StaffMemberController;
 use App\Http\Controllers\Api\StudentController;
 use App\Http\Controllers\Api\StudentImportController;
+use App\Http\Controllers\Api\StudentVerificationController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/test', function () {
@@ -51,17 +51,6 @@ Route::middleware(['auth:sanctum', 'active.staff'])->group(function () {
         Route::patch('/checkpoints/{checkpoint}/reactivate', [CheckpointController::class, 'reactivate']);
     });
 
-    // Checkpoint Devices & Credentials Management (System Administrator only)
-    Route::middleware('permission:checkpoint_devices.manage')->group(function () {
-        Route::get('/checkpoint-devices', [CheckpointDeviceController::class, 'index']);
-        Route::post('/checkpoint-devices', [CheckpointDeviceController::class, 'store']);
-        Route::get('/checkpoint-devices/{checkpointDevice}', [CheckpointDeviceController::class, 'show']);
-        Route::put('/checkpoint-devices/{checkpointDevice}', [CheckpointDeviceController::class, 'update']);
-        Route::post('/checkpoint-devices/{checkpointDevice}/rotate-token', [CheckpointDeviceController::class, 'rotateToken']);
-        Route::patch('/checkpoint-devices/{checkpointDevice}/deactivate', [CheckpointDeviceController::class, 'deactivate']);
-        Route::patch('/checkpoint-devices/{checkpointDevice}/reactivate', [CheckpointDeviceController::class, 'reactivate']);
-    });
-
     // Student & Staff Owner Records + Protected Photos (Admin & IT Officer)
     Route::middleware('permission:students.view,students.manage')->group(function () {
         Route::get('/students', [StudentController::class, 'index']);
@@ -97,9 +86,29 @@ Route::middleware(['auth:sanctum', 'active.staff'])->group(function () {
         Route::get('/imports/students/{dataImport}', [StudentImportController::class, 'show']);
         Route::get('/imports/students/{dataImport}/errors', [StudentImportController::class, 'errors']);
     });
+
+    // Personal Computer Registration & Management (IT Officer & System Administrator)
+    Route::middleware('permission:computers.manage')->group(function () {
+        Route::get('/computers', [ComputerController::class, 'index']);
+        Route::post('/computers', [ComputerController::class, 'store']);
+        Route::put('/computers/{computer}', [ComputerController::class, 'update']);
+        Route::patch('/computers/{computer}/deactivate', [ComputerController::class, 'deactivate']);
+        Route::get('/computers/{computer}/movements', [ComputerController::class, 'movements']);
+    });
+
+    // Computer Exit & Return Verification (IT Officer & System Administrator)
+    Route::middleware('permission:computers.exit_return')->group(function () {
+        Route::post('/computer-verifications/lookup', [ComputerController::class, 'lookup']);
+        Route::post('/computer-verifications/record', [ComputerController::class, 'recordMovement']);
+        Route::get('/computer-verifications/recent', [ComputerController::class, 'recentMovements']);
+    });
 });
 
-// Shared Checkpoint Terminal Routes (Registered Device Credential only)
-Route::prefix('checkpoint')->middleware('auth.device')->group(function () {
-    Route::get('/status', [CheckpointStatusController::class, 'status']);
+// Shared Checkpoint Terminal Routes (Version 1 manual checkpoint selection; no Security Officer login)
+Route::prefix('checkpoint')->group(function () {
+    Route::get('/options', [CheckpointController::class, 'activeOptions']);
+    Route::post('/student-verifications/lookup', [StudentVerificationController::class, 'lookup']);
+    Route::post('/student-verifications', [StudentVerificationController::class, 'store']);
+    Route::get('/student-verifications/recent', [StudentVerificationController::class, 'recent']);
+    Route::get('/students/{student}/photo', [StudentVerificationController::class, 'showPhoto']);
 });
