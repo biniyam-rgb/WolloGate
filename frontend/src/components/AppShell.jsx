@@ -21,8 +21,7 @@ export default function AppShell({
         : 'text-slate-300 hover:bg-[#153554] hover:text-white'
     }`;
 
-  const canManageCheckpointsOrDevices =
-    hasPermission('checkpoints.manage') || hasPermission('checkpoint_devices.manage');
+  const canManageCheckpoints = hasPermission('checkpoints.manage');
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#f4f6f9] text-slate-900">
@@ -59,7 +58,13 @@ export default function AppShell({
                 </NavLink>
               )}
 
-              {canManageCheckpointsOrDevices && (
+              {(hasPermission('computers.manage') || hasPermission('computers.exit_return')) && (
+                <NavLink to="/computers" className={navClass}>
+                  <span>Computers</span>
+                </NavLink>
+              )}
+
+              {canManageCheckpoints && (
                 <NavLink to="/checkpoints" className={navClass}>
                   <span>Checkpoints</span>
                 </NavLink>

@@ -5,7 +5,7 @@ export default function ProtectedPhoto({
   path,
   alt = 'Protected photo',
   className = 'h-24 w-24 rounded-lg object-cover border border-slate-200',
-  deviceToken = '',
+  publicCheckpoint = false,
 }) {
   const [objectUrl, setObjectUrl] = useState('');
   const [failed, setFailed] = useState(false);
@@ -22,8 +22,7 @@ export default function ProtectedPhoto({
       try {
         const normalized = path.startsWith('/') ? path : `/${path}`;
         const response = await fetch(`${API_BASE_URL}${normalized}`, {
-          credentials: deviceToken ? 'omit' : 'include',
-          headers: deviceToken ? { 'X-Device-Token': deviceToken } : {},
+          credentials: publicCheckpoint ? 'omit' : 'include',
         });
 
         if (!response.ok) {
@@ -54,7 +53,7 @@ export default function ProtectedPhoto({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [path, deviceToken]);
+  }, [path, publicCheckpoint]);
 
   if (!path || failed || !objectUrl) {
     return (
