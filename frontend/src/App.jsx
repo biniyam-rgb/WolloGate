@@ -3,8 +3,8 @@ import ProtectedRoute from './components/ProtectedRoute';
 import { AuthProvider } from './context/AuthProvider';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import CheckpointManagementPage from './pages/CheckpointManagementPage';
-import CheckpointSetupPage from './pages/CheckpointSetupPage';
 import CheckpointTerminalPage from './pages/CheckpointTerminalPage';
+import ComputersPage from './pages/ComputersPage';
 import DashboardPage from './pages/DashboardPage';
 import LoginPage from './pages/LoginPage';
 import ReconciliationPage from './pages/ReconciliationPage';
@@ -19,7 +19,6 @@ function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/checkpoint" element={<CheckpointTerminalPage />} />
-          <Route path="/checkpoint/setup" element={<CheckpointSetupPage />} />
 
           <Route
             path="/dashboard"
@@ -41,8 +40,8 @@ function App() {
             path="/checkpoints"
             element={
               <ProtectedRoute
-                permission={['checkpoints.manage', 'checkpoint_devices.manage']}
-                title="Checkpoints & gate terminals"
+                permission="checkpoints.manage"
+                title="Checkpoints"
               >
                 <CheckpointManagementPage />
               </ProtectedRoute>
@@ -67,6 +66,17 @@ function App() {
                 title="Record reconciliation"
               >
                 <ReconciliationPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/computers"
+            element={
+              <ProtectedRoute
+                permission={['computers.manage', 'computers.exit_return']}
+                title="Computers & verification"
+              >
+                <ComputersPage />
               </ProtectedRoute>
             }
           />
