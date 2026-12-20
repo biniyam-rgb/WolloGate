@@ -1,154 +1,234 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import EntryVerificationPanel from '../components/EntryVerificationPanel';
 import {
-  deviceRequest,
-  getDeviceToken,
-} from '../lib/deviceAuth';
+  checkpointRequest,
+  clearSelectedCheckpointId,
+  getSelectedCheckpointId,
+  setSelectedCheckpointId,
+} from '../lib/checkpointApi';
+
+const TYPE_LABELS = {
+  main_gate: 'Main Gate',
+  pedestrian_gate: 'Pedestrian Gate',
+  vehicle_gate: 'Vehicle Gate',
+  building_gate: 'Building Gate',
+  other: 'Other',
+};
 
 export default function CheckpointTerminalPage() {
-  const [terminalInfo, setTerminalInfo] = useState(null);
-  const [loading, setLoading] = useState(() => Boolean(getDeviceToken()));
-  const [error, setError] = useState(() =>
-    getDeviceToken()
-      ? ''
-      : 'This checkpoint computer is not configured yet. Please contact your System Administrator.',
-  );
+  const [checkpoints, setCheckpoints] = useState([]);
+  const [selectedCheckpoint, setSelectedCheckpoint] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [offlineNotice, setOfflineNotice] = useState('');
-  const [activeTab, setActiveTab] = useState('entry');
 
-  const verifyCurrentDevice = useCallback(async (existingToken) => {
+  const refreshCheckpointOptions = useCallback(async (preserveSelection = true) => {
+    setLoading(true);
+    setLoadError('');
+
     try {
-      const data = await deviceRequest('/api/checkpoint/status', {}, existingToken);
-      setTerminalInfo(data);
-      setError('');
+      const data = await checkpointRequest('/api/checkpoint/options');
+      const list = data.checkpoints || [];
+      setCheckpoints(list);
       setOfflineNotice('');
+
+      if (preserveSelection) {
+        const savedId = getSelectedCheckpointId();
+        const match = savedId ? list.find((cp) => cp.id === savedId) : null;
+        if (match) {
+          setSelectedCheckpoint(match);
+        } else {
+          clearSelectedCheckpointId();
+          setSelectedCheckpoint(null);
+        }
+      }
     } catch (err) {
       if (err.isNetworkError) {
         setOfflineNotice(
-          err.message ||
-            'Network connection lost. Do not treat stale screen data as live verification.',
+          err.message || 'Network unavailable. Check your connection and retry.',
         );
-        return;
+      } else {
+        setLoadError(err.message || 'Unable to load active checkpoints.');
       }
-
-      setTerminalInfo(null);
-      setOfflineNotice('');
-      setError(err.message || 'Checkpoint terminal is inactive or unrecognized.');
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    const existingToken = getDeviceToken();
-    if (!existingToken) {
-      return;
-    }
-
     let active = true;
 
-    async function initialCheck() {
+    async function init() {
       try {
-        const data = await deviceRequest('/api/checkpoint/status', {}, existingToken);
+        const data = await checkpointRequest('/api/checkpoint/options');
         if (!active) return;
-        setTerminalInfo(data);
-        setError('');
+        const list = data.checkpoints || [];
+        setCheckpoints(list);
         setOfflineNotice('');
+
+        const savedId = getSelectedCheckpointId();
+        const match = savedId ? list.find((cp) => cp.id === savedId) : null;
+        if (match) {
+          setSelectedCheckpoint(match);
+        } else {
+          clearSelectedCheckpointId();
+          setSelectedCheckpoint(null);
+        }
       } catch (err) {
         if (!active) return;
         if (err.isNetworkError) {
-          setOfflineNotice(err.message);
+          setOfflineNotice(
+            err.message || 'Network unavailable. Check your connection and retry.',
+          );
         } else {
-          setTerminalInfo(null);
-          setError(err.message || 'Checkpoint terminal is inactive or unrecognized.');
+          setLoadError(err.message || 'Unable to load active checkpoints.');
         }
       } finally {
         if (active) setLoading(false);
       }
     }
 
-    initialCheck();
+    init();
 
-    const intervalId = window.setInterval(() => {
-      const token = getDeviceToken();
-      if (token && active) {
-        verifyCurrentDevice(token);
-      }
-    }, 30000);
-
-    function handleFocusOrOnline() {
-      const token = getDeviceToken();
-      if (token && active) {
-        verifyCurrentDevice(token);
+    function handleOnline() {
+      if (active) {
+        setOfflineNotice('');
       }
     }
 
-    function handleBrowserOffline() {
+    function handleOffline() {
       if (active) {
         setOfflineNotice(
-          'Browser is offline. Follow the approved manual checkpoint procedure until connection returns.',
+          'Browser is offline. Follow approved manual checkpoint procedures until connection returns.',
         );
       }
     }
 
-    window.addEventListener('focus', handleFocusOrOnline);
-    window.addEventListener('online', handleFocusOrOnline);
-    window.addEventListener('offline', handleBrowserOffline);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     return () => {
       active = false;
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', handleFocusOrOnline);
-      window.removeEventListener('online', handleFocusOrOnline);
-      window.removeEventListener('offline', handleBrowserOffline);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
-  }, [verifyCurrentDevice]);
+  }, []);
+
+  function handleSelectCheckpoint(checkpoint) {
+    setSelectedCheckpointId(checkpoint.id);
+    setSelectedCheckpoint(checkpoint);
+    setLoadError('');
+    setOfflineNotice('');
+  }
+
+  function handleSwitchCheckpoint() {
+    clearSelectedCheckpointId();
+    setSelectedCheckpoint(null);
+    setLoadError('');
+    refreshCheckpointOptions(false);
+  }
+
+  const handleCheckpointInvalid = useCallback(
+    (message) => {
+      clearSelectedCheckpointId();
+      setSelectedCheckpoint(null);
+      setLoadError(
+        message || 'The selected checkpoint is no longer active. Please select an active checkpoint.',
+      );
+      refreshCheckpointOptions(false);
+    },
+    [refreshCheckpointOptions],
+  );
 
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0f2942] text-slate-100 text-sm">
-        Connecting checkpoint terminal...
+        Loading active campus checkpoints...
       </div>
     );
   }
 
-  if (!terminalInfo) {
+  if (!selectedCheckpoint) {
     return (
       <div className="min-h-screen w-full bg-[#0f2942] flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-lg rounded-2xl bg-white p-8 sm:p-10 shadow-lg text-center space-y-5">
-          <img
-            src="/wollo-university-logo.png"
-            alt="Wollo University Seal"
-            className="h-20 w-20 rounded-full object-cover mx-auto shadow-sm"
-          />
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">
-              Checkpoint Terminal Unavailable
-            </h1>
-            <p className="mt-2 text-sm text-slate-600">
-              {error ||
-                offlineNotice ||
-                'This terminal is not authorized to process gate verifications.'}
-            </p>
+        <div className="w-full max-w-2xl rounded-2xl bg-white p-8 sm:p-10 shadow-lg space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-slate-200 pb-5">
+            <img
+              src="/wollo-university-logo.png"
+              alt="Wollo University Seal"
+              className="h-16 w-16 rounded-full object-cover shadow-xs shrink-0"
+            />
+            <div>
+              <h1 className="text-2xl font-bold text-slate-900">
+                Select Campus Checkpoint
+              </h1>
+              <p className="mt-1 text-sm text-slate-600">
+                Choose the checkpoint where you are working before scanning student IDs. Security Officers do not need individual login accounts.
+              </p>
+            </div>
           </div>
-          <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900">
-            Security Officers do not enter credentials. Please ask the System Administrator to verify or pair this checkpoint device.
+
+          {offlineNotice && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              {offlineNotice}
+            </div>
+          )}
+
+          {loadError && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              {loadError}
+            </div>
+          )}
+
+          {checkpoints.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-800">
+                No active checkpoints available
+              </p>
+              <p className="text-xs text-slate-600">
+                Ask a System Administrator to create or activate checkpoints before starting gate verification.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {checkpoints.map((cp) => (
+                <button
+                  key={cp.id}
+                  type="button"
+                  onClick={() => handleSelectCheckpoint(cp)}
+                  className="text-left rounded-xl border border-slate-200 bg-slate-50 hover:border-[#0f2942] hover:bg-slate-100 p-4 transition cursor-pointer space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">{cp.name}</span>
+                    <span className="rounded-full bg-[#0f2942] px-2.5 py-0.5 text-[11px] font-mono font-semibold text-white">
+                      {cp.code}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    {cp.location || TYPE_LABELS[cp.type] || cp.type}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 text-xs">
+            <button
+              type="button"
+              onClick={() => refreshCheckpointOptions(false)}
+              className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Refresh Checkpoints
+            </button>
+            <Link to="/login" className="font-semibold text-[#0f2942] hover:underline">
+              Administrator / IT Officer Sign In &rarr;
+            </Link>
           </div>
         </div>
       </div>
     );
   }
-
-  const tabs = [
-    { id: 'entry', label: 'Entry verification', title: 'Student entry verification' },
-    { id: 'visitors', label: 'Visitors', title: 'Visitors' },
-    {
-      id: 'computer',
-      label: 'Computer exit & return',
-      title: 'Computer exit & return verification',
-    },
-  ];
-
-  const currentTab = tabs.find((tab) => tab.id === activeTab) || tabs[0];
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#f4f6f9] text-slate-900">
@@ -166,34 +246,32 @@ export default function CheckpointTerminalPage() {
           </div>
 
           <nav className="p-3 space-y-1">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`w-full text-left rounded-lg px-3 py-2 text-sm font-medium transition cursor-pointer ${
-                  activeTab === tab.id
-                    ? 'bg-[#1b3f63] text-white border border-[#2f5d8c]'
-                    : 'text-slate-300 hover:bg-[#153554] hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            <div className="w-full text-left rounded-lg px-3 py-2 text-sm font-medium bg-[#1b3f63] text-white border border-[#2f5d8c]">
+              Student entry verification
+            </div>
           </nav>
         </div>
 
-        <div className="p-4 border-t border-white/10">
-          <p className="text-xs text-slate-400">Checkpoint Terminal</p>
-          <p className="text-xs font-semibold text-[#f5b700]">
-            {terminalInfo.device?.device_code} · Shared Gate Screen
-          </p>
+        <div className="p-4 border-t border-white/10 space-y-2.5">
+          <div>
+            <p className="text-xs text-slate-400">Selected Checkpoint</p>
+            <p className="text-xs font-semibold text-[#f5b700]">
+              {selectedCheckpoint.name} ({selectedCheckpoint.code})
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleSwitchCheckpoint}
+            className="w-full rounded-lg bg-[#173a5c] hover:bg-[#1e4a75] border border-white/15 px-3 py-2 text-xs font-semibold text-white transition cursor-pointer"
+          >
+            Switch Checkpoint
+          </button>
         </div>
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
         <header className="bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl font-bold text-slate-900">{currentTab.title}</h1>
+          <h1 className="text-xl font-bold text-slate-900">Student entry verification</h1>
           <div className="flex flex-wrap items-center gap-2">
             {offlineNotice ? (
               <span className="rounded-full bg-rose-100 border border-rose-200 px-3 py-1 text-xs font-semibold text-rose-800">
@@ -201,11 +279,11 @@ export default function CheckpointTerminalPage() {
               </span>
             ) : (
               <span className="rounded-full bg-emerald-100 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-800">
-                Connected
+                Ready
               </span>
             )}
             <span className="rounded-full bg-amber-100 border border-amber-200 px-3 py-1 text-xs font-semibold text-amber-900">
-              Checkpoint: {terminalInfo.checkpoint?.name} ({terminalInfo.checkpoint?.code} · {terminalInfo.device?.device_code})
+              Checkpoint: {selectedCheckpoint.name} ({selectedCheckpoint.code})
             </span>
           </div>
         </header>
@@ -217,62 +295,11 @@ export default function CheckpointTerminalPage() {
             </div>
           )}
 
-          {activeTab === 'entry' && (
-            <section className="rounded-xl bg-white p-6 border border-slate-200 shadow-xs space-y-5">
-              <div className="space-y-2">
-                <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  Scan student ID barcode or search manually by university ID
-                </label>
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <input
-                    type="text"
-                    disabled
-                    placeholder="Ready in Phase 6 — auto-focused barcode scan or manual university ID"
-                    className="flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-500"
-                  />
-                  <button
-                    type="button"
-                    disabled
-                    className="rounded-lg bg-[#0f2942] opacity-70 px-6 py-2.5 text-sm font-semibold text-white"
-                  >
-                    Lookup Student
-                  </button>
-                </div>
-              </div>
-
-              <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-900">
-                TERMINAL READY · {terminalInfo.checkpoint?.name} ({terminalInfo.device?.device_code})
-              </div>
-
-              <div className="rounded-lg bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 space-y-1.5">
-                <p>
-                  <strong>Entry-Only Verification Flow (Phase 6):</strong>
-                </p>
-                <p>
-                  1. Scan barcode or search university ID manually &rarr; student photo &amp; eligibility appear here automatically.
-                </p>
-                <p>
-                  2. Security Officer clicks <strong>Allow Entry</strong> or <strong>Reject Entry</strong> (no student exit verification).
-                </p>
-                <p>
-                  3. Confirmation appears for ~4–5 seconds, then resets automatically for the next student.
-                </p>
-              </div>
-            </section>
-          )}
-
-          {activeTab !== 'entry' && (
-            <section className="rounded-xl bg-white p-6 border border-slate-200 shadow-xs space-y-3">
-              <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-900">
-                TERMINAL READY · {terminalInfo.checkpoint?.name} ({terminalInfo.device?.device_code})
-              </div>
-              <p className="text-sm text-slate-600">
-                {activeTab === 'visitors'
-                  ? 'Visitor check-in and checkout workflows will connect here in Phase 7.'
-                  : 'Personal computer exit and return verification workflows will connect here in Phase 9.'}
-              </p>
-            </section>
-          )}
+          <EntryVerificationPanel
+            checkpoint={selectedCheckpoint}
+            onCheckpointInvalid={handleCheckpointInvalid}
+            onOfflineError={(msg) => setOfflineNotice(msg)}
+          />
         </main>
       </div>
     </div>
