@@ -20,10 +20,28 @@ class CheckpointController extends Controller
         'other',
     ];
 
+    public function activeOptions(): JsonResponse
+    {
+        $checkpoints = Checkpoint::query()
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Checkpoint $cp) => [
+                'id' => $cp->id,
+                'code' => $cp->code,
+                'name' => $cp->name,
+                'location' => $cp->location,
+                'type' => $cp->type,
+            ]);
+
+        return response()->json([
+            'checkpoints' => $checkpoints,
+        ]);
+    }
+
     public function index(Request $request): JsonResponse
     {
         $query = Checkpoint::query()
-            ->withCount(['devices', 'activeDevices'])
             ->orderBy('name');
 
         if ($search = trim((string) $request->query('search', ''))) {
@@ -59,8 +77,6 @@ class CheckpointController extends Controller
             'notes' => isset($validated['notes']) ? trim((string) $validated['notes']) ?: null : null,
         ]);
 
-        $checkpoint->loadCount(['devices', 'activeDevices']);
-
         AuditLogger::log(
             action: 'checkpoint.created',
             request: $request,
@@ -83,11 +99,8 @@ class CheckpointController extends Controller
 
     public function show(Checkpoint $checkpoint): JsonResponse
     {
-        $checkpoint->load(['devices' => fn ($q) => $q->orderBy('device_code')])
-            ->loadCount(['devices', 'activeDevices']);
-
         return response()->json([
-            'checkpoint' => $this->formatCheckpoint($checkpoint, includeDevices: true),
+            'checkpoint' => $this->formatCheckpoint($checkpoint),
         ]);
     }
 
@@ -114,8 +127,6 @@ class CheckpointController extends Controller
                 ? (trim((string) $validated['notes']) ?: null)
                 : $checkpoint->notes,
         ])->save();
-
-        $checkpoint->loadCount(['devices', 'activeDevices']);
 
         AuditLogger::log(
             action: 'checkpoint.updated',
@@ -150,8 +161,6 @@ class CheckpointController extends Controller
             'deactivated_at' => now(),
         ])->save();
 
-        $checkpoint->loadCount(['devices', 'activeDevices']);
-
         AuditLogger::log(
             action: 'checkpoint.deactivated',
             request: $request,
@@ -164,7 +173,7 @@ class CheckpointController extends Controller
         );
 
         return response()->json([
-            'message' => 'Checkpoint deactivated. Assigned gate terminals are now blocked.',
+            'message' => 'Checkpoint deactivated. It can no longer be selected for new gate verifications.',
             'checkpoint' => $this->formatCheckpoint($checkpoint),
         ]);
     }
@@ -175,8 +184,6 @@ class CheckpointController extends Controller
             'is_active' => true,
             'deactivated_at' => null,
         ])->save();
-
-        $checkpoint->loadCount(['devices', 'activeDevices']);
 
         AuditLogger::log(
             action: 'checkpoint.reactivated',
@@ -218,9 +225,9 @@ class CheckpointController extends Controller
         ])->validate();
     }
 
-    private function formatCheckpoint(Checkpoint $checkpoint, bool $includeDevices = false): array
+    private function formatCheckpoint(Checkpoint $checkpoint): array
     {
-        $payload = [
+        return [
             'id' => $checkpoint->id,
             'code' => $checkpoint->code,
             'name' => $checkpoint->name,
@@ -228,22 +235,8 @@ class CheckpointController extends Controller
             'type' => $checkpoint->type,
             'is_active' => $checkpoint->is_active,
             'notes' => $checkpoint->notes,
-            'devices_count' => $checkpoint->devices_count ?? $checkpoint->devices()->count(),
-            'active_devices_count' => $checkpoint->active_devices_count ?? $checkpoint->activeDevices()->count(),
             'deactivated_at' => $checkpoint->deactivated_at?->toIso8601String(),
             'created_at' => $checkpoint->created_at?->toIso8601String(),
         ];
-
-        if ($includeDevices) {
-            $payload['devices'] = $checkpoint->devices->map(fn ($device) => [
-                'id' => $device->id,
-                'device_code' => $device->device_code,
-                'name' => $device->name,
-                'is_active' => $device->is_active,
-                'last_seen_at' => $device->last_seen_at?->toIso8601String(),
-            ])->values()->all();
-        }
-
-        return $payload;
     }
 }
