@@ -1,6 +1,5 @@
 <?php
 
-use App\Http\Middleware\EnsureCheckpointDevice;
 use App\Http\Middleware\EnsurePermission;
 use App\Http\Middleware\EnsureStaffIsActive;
 use Illuminate\Foundation\Application;
@@ -17,11 +16,13 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();
+        $middleware->preventRequestForgery(except: [
+            'api/checkpoint/*',
+        ]);
 
         $middleware->alias([
             'active.staff' => EnsureStaffIsActive::class,
             'permission' => EnsurePermission::class,
-            'auth.device' => EnsureCheckpointDevice::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

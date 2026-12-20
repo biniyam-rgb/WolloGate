@@ -14,7 +14,6 @@ class StudentVerification extends Model
         'verification_type',
         'direction',
         'checkpoint_id',
-        'checkpoint_device_id',
         'officer_id',
         'verified_at',
         'result',
@@ -38,11 +37,6 @@ class StudentVerification extends Model
     public function checkpoint(): BelongsTo
     {
         return $this->belongsTo(Checkpoint::class);
-    }
-
-    public function checkpointDevice(): BelongsTo
-    {
-        return $this->belongsTo(CheckpointDevice::class);
     }
 
     public function officer(): BelongsTo

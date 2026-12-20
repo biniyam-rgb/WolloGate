@@ -10,7 +10,6 @@ class AuditLog extends Model
     protected $fillable = [
         'user_id',
         'checkpoint_id',
-        'checkpoint_device_id',
         'action',
         'auditable_type',
         'auditable_id',
@@ -39,10 +38,5 @@ class AuditLog extends Model
     public function checkpoint(): BelongsTo
     {
         return $this->belongsTo(Checkpoint::class);
-    }
-
-    public function checkpointDevice(): BelongsTo
-    {
-        return $this->belongsTo(CheckpointDevice::class);
     }
 }

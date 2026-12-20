@@ -25,13 +25,8 @@ class Checkpoint extends Model
         ];
     }
 
-    public function devices(): HasMany
+    public function studentVerifications(): HasMany
     {
-        return $this->hasMany(CheckpointDevice::class);
-    }
-
-    public function activeDevices(): HasMany
-    {
-        return $this->hasMany(CheckpointDevice::class)->where('is_active', true);
+        return $this->hasMany(StudentVerification::class);
     }
 }

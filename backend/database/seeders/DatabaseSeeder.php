@@ -32,7 +32,7 @@ class DatabaseSeeder extends Seeder
                     'role_id' => $adminRole->id,
                     'name' => 'WolloGate System Administrator',
                     'username' => 'admin',
-                    'password' => Hash::make(env('ADMIN_SEED_PASSWORD', 'ChangeMe123!')),
+                    'password' => Hash::make(env('ADMIN_SEED_PASSWORD', 'admin123!')),
                     'is_active' => true,
                     'email_verified_at' => now(),
                 ]

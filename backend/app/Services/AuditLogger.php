@@ -22,7 +22,6 @@ class AuditLogger
         ?Request $request = null,
         ?int $userId = null,
         ?int $checkpointId = null,
-        ?int $checkpointDeviceId = null,
         ?Model $auditable = null,
         ?array $oldValues = null,
         ?array $newValues = null,
@@ -31,7 +30,6 @@ class AuditLogger
         return AuditLog::create([
             'user_id' => $userId,
             'checkpoint_id' => $checkpointId,
-            'checkpoint_device_id' => $checkpointDeviceId,
             'action' => $action,
             'auditable_type' => $auditable ? $auditable->getMorphClass() : null,
             'auditable_id' => $auditable?->getKey(),

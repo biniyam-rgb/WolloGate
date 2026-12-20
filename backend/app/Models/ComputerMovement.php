@@ -18,7 +18,6 @@ class ComputerMovement extends Model
         'movement_type',
         'verification_result',
         'checkpoint_id',
-        'checkpoint_device_id',
         'officer_id',
         'movement_time',
         'is_valid_movement',
@@ -53,11 +52,6 @@ class ComputerMovement extends Model
     public function checkpoint(): BelongsTo
     {
         return $this->belongsTo(Checkpoint::class);
-    }
-
-    public function checkpointDevice(): BelongsTo
-    {
-        return $this->belongsTo(CheckpointDevice::class);
     }
 
     public function officer(): BelongsTo
