@@ -2,8 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Checkpoint;
-use App\Models\CheckpointDevice;
 use App\Models\Computer;
 use App\Models\Role;
 use App\Models\Student;
@@ -97,25 +95,9 @@ class StudentAndImportTest extends TestCase
 
         $this->get("/api/staff-members/{$staffMemberId}/photo")->assertOk();
 
-        // Unauthenticated requests & checkpoint devices cannot access staff-only student photo endpoints.
-        $checkpoint = Checkpoint::create([
-            'code' => 'MAIN-GATE',
-            'name' => 'Main Gate',
-            'type' => 'main_gate',
-            'is_active' => true,
-        ]);
-        $token = 'wg_dev_test_photo_block_001';
-        CheckpointDevice::create([
-            'device_code' => 'DEVICE-001',
-            'name' => 'Main Gate Kiosk',
-            'checkpoint_id' => $checkpoint->id,
-            'token_hash' => CheckpointDevice::hashToken($token),
-            'is_active' => true,
-        ]);
-
+        // Unauthenticated requests cannot access staff-only student photo endpoints.
         $this->app['auth']->forgetGuards();
-        $this->withHeader('X-Device-Token', $token)
-            ->getJson("/api/students/{$studentId}/photo")
+        $this->getJson("/api/students/{$studentId}/photo")
             ->assertUnauthorized();
     }
 

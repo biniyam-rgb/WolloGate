@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\AcademicStatus;
 use App\Models\Checkpoint;
-use App\Models\CheckpointDevice;
 use App\Models\Computer;
 use App\Models\ComputerMovement;
 use App\Models\Role;
@@ -19,13 +18,14 @@ use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SystemSettingSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class DatabaseSchemaTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_core_seeders_populate_roles_permissions_statuses_and_settings(): void
+    public function test_core_seeders_and_version_one_schema_tables_are_aligned(): void
     {
         $this->seed([
             RolePermissionSeeder::class,
@@ -45,20 +45,25 @@ class DatabaseSchemaTest extends TestCase
         $itUser = User::factory()->create(['role_id' => $itOfficer->id]);
 
         $this->assertTrue($adminUser->hasRole('admin'));
-        $this->assertTrue($adminUser->hasPermission('checkpoint_devices.manage'));
+        $this->assertTrue($adminUser->hasPermission('checkpoints.manage'));
+        $this->assertFalse($adminUser->hasPermission('checkpoint_devices.manage'));
         $this->assertTrue($itUser->hasPermission('computers.manage'));
-        $this->assertFalse($itUser->hasPermission('checkpoint_devices.manage'));
+        $this->assertTrue($itUser->hasPermission('computers.exit_return'));
+        $this->assertFalse($itUser->hasPermission('checkpoints.manage'));
+        $this->assertFalse($security->permissions()->whereIn('slug', ['visitors.manage', 'computers.exit_return'])->exists());
+
+        $this->assertFalse(Schema::hasTable('checkpoint_devices'));
+        $this->assertFalse(Schema::hasTable('checkpoint_device_assignments'));
+        $this->assertFalse(Schema::hasColumn('student_verifications', 'checkpoint_device_id'));
 
         $this->assertTrue(AcademicStatus::where('code', 'active')->value('allows_campus_entry'));
         $this->assertFalse(AcademicStatus::where('code', 'suspended')->value('allows_campus_entry'));
         $this->assertSame('Africa/Addis_Ababa', SystemSetting::where('key', 'timezone')->value('value'));
     }
 
-    public function test_checkpoint_device_identifies_checkpoint_and_records_shared_operations(): void
+    public function test_shared_checkpoint_records_operations_without_officer_login(): void
     {
         $this->seed(RolePermissionSeeder::class);
-        $adminRole = Role::where('slug', 'admin')->firstOrFail();
-        $admin = User::factory()->create(['role_id' => $adminRole->id]);
 
         $checkpoint = Checkpoint::create([
             'code' => 'MAIN-GATE',
@@ -66,22 +71,6 @@ class DatabaseSchemaTest extends TestCase
             'type' => 'main_gate',
             'is_active' => true,
         ]);
-
-        $plainToken = 'wg_dev_test_secret_001';
-        $device = CheckpointDevice::create([
-            'device_code' => 'DEVICE-001',
-            'name' => 'Main Gate Kiosk 1',
-            'checkpoint_id' => $checkpoint->id,
-            'token_hash' => CheckpointDevice::hashToken($plainToken),
-            'is_active' => true,
-            'registered_by' => $admin->id,
-        ]);
-
-        $this->assertArrayNotHasKey('token_hash', $device->toArray());
-
-        $resolved = CheckpointDevice::findActiveByPlainToken($plainToken);
-        $this->assertNotNull($resolved);
-        $this->assertSame($checkpoint->id, $resolved->checkpoint_id);
 
         $student = Student::create([
             'student_number' => 'WU/2001/16',
@@ -97,8 +86,7 @@ class DatabaseSchemaTest extends TestCase
             'extracted_student_number' => 'WU/2001/16',
             'verification_type' => 'student',
             'direction' => 'entry',
-            'checkpoint_id' => $resolved->checkpoint_id,
-            'checkpoint_device_id' => $resolved->id,
+            'checkpoint_id' => $checkpoint->id,
             'officer_id' => null,
             'verified_at' => now(),
             'result' => 'entry_allowed',
@@ -106,11 +94,11 @@ class DatabaseSchemaTest extends TestCase
         ]);
 
         $this->assertNull($verification->officer_id);
-        $this->assertSame($device->id, $verification->checkpoint_device_id);
+        $this->assertSame($checkpoint->id, $verification->checkpoint_id);
         $this->assertSame('student', $verification->verification_type);
         $this->assertSame('entry', $verification->direction);
 
-        // Shared checkpoint terminal records visitor check-in without officer_id.
+        // Shared checkpoint records visitor check-in without officer_id.
         $visitor = Visitor::create([
             'full_name' => 'Dawit Tesfaye',
             'contact' => '0911000000',
@@ -121,23 +109,13 @@ class DatabaseSchemaTest extends TestCase
             'purpose' => 'Registrar Inquiry',
             'host_or_department' => 'Registrar Office',
             'status' => 'checked_in',
-            'check_in_checkpoint_id' => $resolved->checkpoint_id,
-            'check_in_device_id' => $resolved->id,
+            'check_in_checkpoint_id' => $checkpoint->id,
             'check_in_officer_id' => null,
             'check_in_at' => now(),
         ]);
 
         $this->assertNull($visit->check_in_officer_id);
-        $this->assertSame($device->id, $visit->check_in_device_id);
-
-        // Deactivating device immediately blocks token lookup.
-        $device->update(['is_active' => false, 'deactivated_at' => now()]);
-        $this->assertNull(CheckpointDevice::findActiveByPlainToken($plainToken));
-
-        // Reactivating device but deactivating checkpoint also blocks lookup.
-        $device->update(['is_active' => true, 'deactivated_at' => null]);
-        $checkpoint->update(['is_active' => false, 'deactivated_at' => now()]);
-        $this->assertNull(CheckpointDevice::findActiveByPlainToken($plainToken));
+        $this->assertSame($checkpoint->id, $visit->check_in_checkpoint_id);
     }
 
     public function test_computer_enforces_active_only_serial_uniqueness_and_derives_movement_state(): void
@@ -151,15 +129,6 @@ class DatabaseSchemaTest extends TestCase
             'name' => 'North Gate',
             'type' => 'main_gate',
             'is_active' => true,
-        ]);
-
-        $device = CheckpointDevice::create([
-            'device_code' => 'DEVICE-002',
-            'name' => 'North Gate Kiosk 1',
-            'checkpoint_id' => $checkpoint->id,
-            'token_hash' => CheckpointDevice::hashToken('wg_dev_test_secret_002'),
-            'is_active' => true,
-            'registered_by' => $itOfficer->id,
         ]);
 
         $student = Student::create([
@@ -237,7 +206,6 @@ class DatabaseSchemaTest extends TestCase
             'movement_type' => 'exit',
             'verification_result' => 'verified',
             'checkpoint_id' => $checkpoint->id,
-            'checkpoint_device_id' => $device->id,
             'officer_id' => null,
             'movement_time' => now()->subMinutes(10),
             'is_valid_movement' => true,
@@ -254,7 +222,6 @@ class DatabaseSchemaTest extends TestCase
             'movement_type' => 'return',
             'verification_result' => 'verified',
             'checkpoint_id' => $checkpoint->id,
-            'checkpoint_device_id' => $device->id,
             'officer_id' => null,
             'movement_time' => now(),
             'is_valid_movement' => true,
