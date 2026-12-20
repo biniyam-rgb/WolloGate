@@ -1,32 +1,28 @@
 import { API_BASE_URL } from './api';
 
-const DEVICE_TOKEN_KEY = 'wollogate_device_token';
+const SELECTED_CHECKPOINT_KEY = 'wollogate_selected_checkpoint_id';
 
-export function getDeviceToken() {
-  const envToken = (import.meta.env.VITE_CHECKPOINT_DEVICE_TOKEN || '').trim();
-  if (envToken) {
-    return envToken;
-  }
-
-  return window.localStorage.getItem(DEVICE_TOKEN_KEY) || '';
+export function getSelectedCheckpointId() {
+  const raw = window.localStorage.getItem(SELECTED_CHECKPOINT_KEY);
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-export function setDeviceToken(token) {
-  window.localStorage.setItem(DEVICE_TOKEN_KEY, token.trim());
+export function setSelectedCheckpointId(checkpointId) {
+  window.localStorage.setItem(SELECTED_CHECKPOINT_KEY, String(checkpointId));
 }
 
-export function clearDeviceToken() {
-  window.localStorage.removeItem(DEVICE_TOKEN_KEY);
+export function clearSelectedCheckpointId() {
+  window.localStorage.removeItem(SELECTED_CHECKPOINT_KEY);
 }
 
-export async function deviceRequest(path, options = {}, overrideToken = null) {
-  const token = (overrideToken ?? getDeviceToken()).trim();
+export async function checkpointRequest(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const isFormData = options.body instanceof FormData;
 
   const headers = {
     Accept: 'application/json',
-    ...(token ? { 'X-Device-Token': token } : {}),
     ...(isFormData || !options.body ? {} : { 'Content-Type': 'application/json' }),
     ...options.headers,
   };
@@ -39,6 +35,7 @@ export async function deviceRequest(path, options = {}, overrideToken = null) {
       ...options,
       method,
       headers,
+      credentials: 'omit',
     });
   } catch {
     const err = new Error('Network unavailable. Checkpoint terminal is offline.');
