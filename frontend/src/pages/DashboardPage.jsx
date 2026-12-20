@@ -6,13 +6,13 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-xl bg-white p-5 border border-slate-200 shadow-xs">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Entries Allowed
           </p>
           <p className="mt-2 text-2xl font-bold text-slate-900">0</p>
-          <p className="mt-1 text-xs text-slate-500">Live counts activate in Phase 6</p>
+          <p className="mt-1 text-xs text-slate-500">Student entry monitoring summary</p>
         </div>
 
         <div className="rounded-xl bg-white p-5 border border-slate-200 shadow-xs">
@@ -20,15 +20,7 @@ export default function DashboardPage() {
             Entries Denied
           </p>
           <p className="mt-2 text-2xl font-bold text-slate-900">0</p>
-          <p className="mt-1 text-xs text-slate-500">Live counts activate in Phase 6</p>
-        </div>
-
-        <div className="rounded-xl bg-white p-5 border border-slate-200 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Visitors Inside
-          </p>
-          <p className="mt-2 text-2xl font-bold text-slate-900">0</p>
-          <p className="mt-1 text-xs text-slate-500">Live counts activate in Phase 7</p>
+          <p className="mt-1 text-xs text-slate-500">Rejected campus entry attempts</p>
         </div>
 
         <div className="rounded-xl bg-white p-5 border border-slate-200 shadow-xs">
@@ -36,7 +28,7 @@ export default function DashboardPage() {
             Computers Outside
           </p>
           <p className="mt-2 text-2xl font-bold text-slate-900">0</p>
-          <p className="mt-1 text-xs text-slate-500">Live counts activate in Phase 9</p>
+          <p className="mt-1 text-xs text-slate-500">Verified by IT Officers</p>
         </div>
       </section>
 
@@ -90,6 +82,15 @@ export default function DashboardPage() {
               </Link>
             )}
 
+            {(hasPermission('computers.manage') || hasPermission('computers.exit_return')) && (
+              <Link
+                to="/computers"
+                className="block rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 transition"
+              >
+                Manage &amp; Verify Computers
+              </Link>
+            )}
+
             {(hasPermission('students.import') || hasPermission('students.import_assigned')) && (
               <Link
                 to="/imports"
@@ -99,12 +100,12 @@ export default function DashboardPage() {
               </Link>
             )}
 
-            {(hasPermission('checkpoints.manage') || hasPermission('checkpoint_devices.manage')) && (
+            {hasPermission('checkpoints.manage') && (
               <Link
                 to="/checkpoints"
                 className="block rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 transition"
               >
-                Manage Checkpoints &amp; Gate Devices
+                Manage Checkpoints
               </Link>
             )}
 
@@ -125,7 +126,11 @@ export default function DashboardPage() {
           </Link>
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-            Next up: <strong>Phase 6</strong> connects Barcode Entry Verification on the Shared Checkpoint Terminal.
+            Shared gate verification is active at{' '}
+            <Link to="/checkpoint" className="font-semibold text-[#0f2942] hover:underline">
+              /checkpoint
+            </Link>{' '}
+            with manual checkpoint selection for Version 1.
           </div>
         </section>
       </div>
