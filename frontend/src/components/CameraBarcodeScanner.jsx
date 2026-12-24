@@ -42,7 +42,7 @@ function friendlyCameraError(err) {
     return 'Camera access was denied. Click the camera icon in your browser address bar to allow camera access and try again.';
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return 'No camera was detected on this PC. Connect a webcam, use Scan Image, or type the student ID directly.';
+    return 'No camera was detected on this PC. Connect a webcam or use USB scanner / Manual ID Search.';
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
     return 'Camera is currently in use by another application (such as the Windows Camera app). Close that app and retry.';
@@ -94,7 +94,6 @@ function createReader() {
 
 export default function CameraBarcodeScanner({ onDetected, onClose }) {
   const videoRef = useRef(null);
-  const fileInputRef = useRef(null);
   const handledRef = useRef(false);
   const controlsRef = useRef(null);
   const streamRef = useRef(null);
@@ -104,7 +103,6 @@ export default function CameraBarcodeScanner({ onDetected, onClose }) {
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [starting, setStarting] = useState(true);
   const [cameraError, setCameraError] = useState('');
-  const [imageError, setImageError] = useState('');
   const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
@@ -207,34 +205,7 @@ export default function CameraBarcodeScanner({ onDetected, onClose }) {
     stopScannerSession(controlsRef, streamRef);
     setStarting(true);
     setCameraError('');
-    setImageError('');
     setRetryTick((prev) => prev + 1);
-  }
-
-  async function handleImageUpload(event) {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-
-    setImageError('');
-    const objectUrl = URL.createObjectURL(file);
-    try {
-      const reader = createReader();
-      const result = await reader.decodeFromImageUrl(objectUrl);
-      const text = result?.getText()?.trim();
-      if (!text) {
-        setImageError('No readable barcode was found in that image.');
-        return;
-      }
-
-      handledRef.current = true;
-      stopScannerSession(controlsRef, streamRef);
-      onDetectedRef.current?.(text);
-    } catch {
-      setImageError('Could not detect a barcode in that image. Make sure the barcode lines are clear and well-lit.');
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
   }
 
   return (
@@ -245,7 +216,7 @@ export default function CameraBarcodeScanner({ onDetected, onClose }) {
             PC Camera Barcode Scanner
           </p>
           <p className="text-xs text-slate-300">
-            Hold the student ID barcode or phone barcode steady inside the frame, or upload a barcode image.
+            Hold the barcode steady inside the yellow frame (supports Code 128, Code 39, EAN, and QR).
           </p>
         </div>
 
@@ -264,20 +235,6 @@ export default function CameraBarcodeScanner({ onDetected, onClose }) {
               ))}
             </select>
           )}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleImageUpload}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="rounded-lg border border-slate-600 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
-          >
-            Scan Image
-          </button>
           <button
             type="button"
             onClick={onClose}
@@ -287,12 +244,6 @@ export default function CameraBarcodeScanner({ onDetected, onClose }) {
           </button>
         </div>
       </div>
-
-      {imageError && (
-        <div className="rounded-lg border border-amber-400/40 bg-amber-950/60 px-3 py-2 text-xs text-amber-100">
-          {imageError}
-        </div>
-      )}
 
       {cameraError ? (
         <div className="rounded-lg border border-rose-400/40 bg-rose-950/60 p-4 text-xs text-rose-100 space-y-2">

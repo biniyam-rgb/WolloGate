@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest, ensureCsrfCookie } from '../lib/api';
+import { clearProtectedPhotoCache } from '../lib/photoCache';
 import { AuthContext } from './authContext';
 
 export function AuthProvider({ children }) {
@@ -60,8 +61,13 @@ export function AuthProvider({ children }) {
     try {
       await apiRequest('/api/logout', { method: 'POST' });
     } finally {
+      clearProtectedPhotoCache();
       setUser(null);
     }
+  }, []);
+
+  const updateUser = useCallback((nextUser) => {
+    setUser(nextUser || null);
   }, []);
 
   const hasRole = useCallback(
@@ -81,10 +87,11 @@ export function AuthProvider({ children }) {
       login,
       logout,
       refreshUser,
+      updateUser,
       hasRole,
       hasPermission,
     }),
-    [user, loading, login, logout, refreshUser, hasRole, hasPermission],
+    [user, loading, login, logout, refreshUser, updateUser, hasRole, hasPermission],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

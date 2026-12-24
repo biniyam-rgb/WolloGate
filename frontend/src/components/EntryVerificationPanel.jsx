@@ -1,38 +1,38 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { useDisplayPreferences } from '../context/displayPreferencesContext';
 import { checkpointRequest } from '../lib/checkpointApi';
+import { decodeBarcodeImageFile } from '../lib/decodeBarcodeImage';
+import { ButtonSpinner } from './LoadingUI';
 import ProtectedPhoto from './ProtectedPhoto';
 
 const CameraBarcodeScanner = lazy(() => import('./CameraBarcodeScanner'));
 
 const AUTO_RESET_SECONDS = 5;
-
-function formatShortTime(isoString) {
-  if (!isoString) return '—';
-  return new Date(isoString).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function formatDate(isoString) {
-  if (!isoString) return 'Not synced';
-  return new Date(isoString).toLocaleDateString([], {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-}
+const SCAN_MAX_GAP_MS = 60;
+const SCAN_AUTO_SUBMIT_GAP_MS = 45;
+const SCAN_MIN_LENGTH = 3;
+const SCAN_IDLE_MS = 160;
+const MANUAL_BLOCK_MESSAGE =
+  'Manual typing and pasting are disabled in Barcode Scan. Use a barcode scanner, Upload Barcode, Use PC Camera, or switch to Manual ID Search.';
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Dead']);
 
 export default function EntryVerificationPanel({
   checkpoint,
   onCheckpointInvalid,
   onOfflineError,
 }) {
+  const { formatDate, formatTime: formatShortTime } = useDisplayPreferences();
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const lookingUpRef = useRef(false);
+  const scanBufferRef = useRef('');
+  const scanTimestampsRef = useRef([]);
+  const scanTimerRef = useRef(null);
 
   const [method, setMethod] = useState('barcode'); // 'barcode' | 'manual_search'
   const [query, setQuery] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
+  const [uploadingBarcode, setUploadingBarcode] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [submittingDecision, setSubmittingDecision] = useState(false);
 
@@ -42,6 +42,25 @@ export default function EntryVerificationPanel({
   const [resetSecondsLeft, setResetSecondsLeft] = useState(0);
   const [recentList, setRecentList] = useState([]);
   const [actionError, setActionError] = useState('');
+  const [scanBlockedHint, setScanBlockedHint] = useState('');
+
+  const resetScanBuffer = useCallback(() => {
+    scanBufferRef.current = '';
+    scanTimestampsRef.current = [];
+    if (scanTimerRef.current) {
+      window.clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (scanTimerRef.current) {
+        window.clearTimeout(scanTimerRef.current);
+        scanTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const checkpointId = checkpoint?.id;
 
@@ -125,6 +144,8 @@ export default function EntryVerificationPanel({
   }, [confirmedDecision, resetSecondsLeft, focusScannerInput]);
 
   function resetToReadyState() {
+    resetScanBuffer();
+    setScanBlockedHint('');
     setConfirmedDecision(null);
     setLookupResult(null);
     setCameraOpen(false);
@@ -137,6 +158,8 @@ export default function EntryVerificationPanel({
   }
 
   function switchMethod(nextMethod) {
+    resetScanBuffer();
+    setScanBlockedHint('');
     setMethod(nextMethod);
     setCameraOpen(false);
     setActionError('');
@@ -150,8 +173,9 @@ export default function EntryVerificationPanel({
   const performLookup = useCallback(
     async (rawQuery, lookupMethod) => {
       const trimmed = rawQuery.trim();
-      if (!trimmed || !checkpointId) return;
+      if (!trimmed || !checkpointId || lookingUpRef.current) return;
 
+      lookingUpRef.current = true;
       setLookingUp(true);
       setActionError('');
       setConfirmedDecision(null);
@@ -178,6 +202,7 @@ export default function EntryVerificationPanel({
           setActionError(err.message || 'Unable to look up student record.');
         }
       } finally {
+        lookingUpRef.current = false;
         setLookingUp(false);
       }
     },
@@ -191,13 +216,139 @@ export default function EntryVerificationPanel({
 
   const handleCameraDetected = useCallback(
     async (scannedText) => {
+      resetScanBuffer();
+      setScanBlockedHint('');
       setCameraOpen(false);
       setMethod('barcode');
       setQuery(scannedText);
       await performLookup(scannedText, 'barcode');
     },
-    [performLookup],
+    [performLookup, resetScanBuffer],
   );
+
+  async function handleBarcodeFileChange(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || uploadingBarcode || lookingUpRef.current) return;
+
+    resetScanBuffer();
+    setScanBlockedHint('');
+    setCameraOpen(false);
+    setActionError('');
+    setUploadingBarcode(true);
+
+    try {
+      const decodedText = await decodeBarcodeImageFile(file);
+      setMethod('barcode');
+      setQuery(decodedText);
+      await performLookup(decodedText, 'barcode');
+    } catch (err) {
+      setActionError(err.message || 'Unable to decode barcode from image.');
+    } finally {
+      setUploadingBarcode(false);
+    }
+  }
+
+  function maxGapMs(timestamps) {
+    let maxGap = 0;
+    for (let i = 1; i < timestamps.length; i += 1) {
+      const gap = timestamps[i] - timestamps[i - 1];
+      if (gap > maxGap) maxGap = gap;
+    }
+    return maxGap;
+  }
+
+  function handleBarcodeKeyDown(event) {
+    if (method !== 'barcode') return;
+
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
+        event.preventDefault();
+        resetScanBuffer();
+        setScanBlockedHint(MANUAL_BLOCK_MESSAGE);
+      }
+      return;
+    }
+
+    if (MODIFIER_KEYS.has(event.key)) {
+      return;
+    }
+
+    if (event.key === 'Enter' || (event.key === 'Tab' && scanBufferRef.current.length > 0)) {
+      event.preventDefault();
+      const buffered = scanBufferRef.current.trim();
+      const timestamps = scanTimestampsRef.current;
+      const gapOk = timestamps.length <= 1 || maxGapMs(timestamps) <= SCAN_MAX_GAP_MS;
+
+      if (buffered.length >= SCAN_MIN_LENGTH && gapOk) {
+        resetScanBuffer();
+        setScanBlockedHint('');
+        setQuery(buffered);
+        performLookup(buffered, 'barcode');
+        return;
+      }
+
+      if (buffered.length === 0 && query.trim()) {
+        performLookup(query, 'barcode');
+        return;
+      }
+
+      resetScanBuffer();
+      setScanBlockedHint(MANUAL_BLOCK_MESSAGE);
+      return;
+    }
+
+    if (event.key === 'Backspace' || event.key === 'Delete') {
+      event.preventDefault();
+      resetScanBuffer();
+      setScanBlockedHint(MANUAL_BLOCK_MESSAGE);
+      return;
+    }
+
+    if (event.key.length === 1) {
+      event.preventDefault();
+      const now = performance.now();
+      const timestamps = scanTimestampsRef.current;
+      const lastTime = timestamps.length > 0 ? timestamps[timestamps.length - 1] : null;
+
+      if (lastTime !== null && now - lastTime > SCAN_MAX_GAP_MS) {
+        scanBufferRef.current = '';
+        scanTimestampsRef.current = [];
+        setScanBlockedHint(MANUAL_BLOCK_MESSAGE);
+      }
+
+      scanBufferRef.current += event.key;
+      scanTimestampsRef.current.push(now);
+
+      if (scanTimerRef.current) {
+        window.clearTimeout(scanTimerRef.current);
+      }
+
+      scanTimerRef.current = window.setTimeout(() => {
+        const buffered = scanBufferRef.current.trim();
+        const times = scanTimestampsRef.current;
+        const fastBurst =
+          buffered.length >= 4 && times.length >= 4 && maxGapMs(times) <= SCAN_AUTO_SUBMIT_GAP_MS;
+
+        resetScanBuffer();
+
+        if (fastBurst) {
+          setScanBlockedHint('');
+          setQuery(buffered);
+          performLookup(buffered, 'barcode');
+        } else if (buffered.length > 0) {
+          setScanBlockedHint(MANUAL_BLOCK_MESSAGE);
+        }
+      }, SCAN_IDLE_MS);
+    }
+  }
+
+  function handleBarcodePasteOrDrop(event) {
+    if (method !== 'barcode') return;
+    event.preventDefault();
+    resetScanBuffer();
+    setScanBlockedHint(MANUAL_BLOCK_MESSAGE);
+  }
 
   async function handleDecision(decision) {
     if (!lookupResult || submittingDecision || !checkpointId) return;
@@ -317,32 +468,74 @@ export default function EntryVerificationPanel({
             id="student-scan-input"
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            readOnly={method === 'barcode'}
+            inputMode={method === 'barcode' ? 'none' : 'text'}
+            onChange={(e) => {
+              if (method === 'manual_search') {
+                setQuery(e.target.value);
+              }
+            }}
+            onKeyDown={handleBarcodeKeyDown}
+            onPaste={handleBarcodePasteOrDrop}
+            onDrop={handleBarcodePasteOrDrop}
             placeholder={
               method === 'barcode'
-                ? 'Focus here and scan student ID card barcode...'
+                ? 'Scanner ready — scan barcode, upload image, or use camera'
                 : 'Enter student university ID (e.g. WU/1001/15)...'
             }
             autoComplete="off"
-            className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15"
+            className={`flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15 ${
+              method === 'barcode' ? 'bg-slate-50 text-slate-800 cursor-default' : 'bg-white'
+            }`}
           />
           <button
             type="submit"
-            disabled={lookingUp || !query.trim()}
-            className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 px-6 py-2.5 text-sm font-semibold text-white cursor-pointer"
+            disabled={lookingUp || uploadingBarcode || !query.trim()}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 disabled:cursor-not-allowed px-6 py-2.5 text-sm font-semibold text-white cursor-pointer whitespace-nowrap"
           >
-            {lookingUp ? 'Checking...' : method === 'barcode' ? 'Verify' : 'Search'}
+            {lookingUp && <ButtonSpinner className="h-3.5 w-3.5 text-white" />}
+            {lookingUp ? 'Verifying…' : method === 'barcode' ? 'Verify' : 'Search'}
           </button>
           {method === 'barcode' && (
-            <button
-              type="button"
-              onClick={() => setCameraOpen((prev) => !prev)}
-              className="rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 px-4 py-2.5 text-sm font-semibold text-[#0f2942] cursor-pointer whitespace-nowrap"
-            >
-              {cameraOpen ? 'Stop Camera' : 'Use PC Camera'}
-            </button>
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/*"
+                onChange={handleBarcodeFileChange}
+                className="hidden"
+                aria-label="Upload barcode image"
+              />
+              <button
+                type="button"
+                disabled={lookingUp || uploadingBarcode}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2.5 text-sm font-semibold text-[#0f2942] cursor-pointer whitespace-nowrap"
+              >
+                {uploadingBarcode && <ButtonSpinner className="h-3.5 w-3.5 text-[#0f2942]" />}
+                {uploadingBarcode ? 'Reading…' : 'Upload Barcode'}
+              </button>
+              <button
+                type="button"
+                disabled={uploadingBarcode}
+                onClick={() => setCameraOpen((prev) => !prev)}
+                className="rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-[#0f2942] cursor-pointer whitespace-nowrap"
+              >
+                {cameraOpen ? 'Stop Camera' : 'Use PC Camera'}
+              </button>
+            </>
           )}
         </form>
+
+        {method === 'barcode' && scanBlockedHint && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900"
+          >
+            {scanBlockedHint}
+          </div>
+        )}
 
         {method === 'barcode' && cameraOpen && (
           <Suspense
@@ -498,7 +691,7 @@ export default function EntryVerificationPanel({
 
                     <dt className="text-slate-500">Data synced</dt>
                     <dd className="col-span-2 text-slate-600">
-                      {formatDate(lookupResult.student.last_synced_at)}
+                      {formatDate(lookupResult.student.last_synced_at, 'Not synced')}
                     </dd>
                   </dl>
                 </div>

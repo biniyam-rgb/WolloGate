@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/authContext';
 import AppShell from './AppShell';
+import { BrandSplashLoader } from './LoadingUI';
 
 export default function ProtectedRoute({
   children,
@@ -11,11 +12,7 @@ export default function ProtectedRoute({
   const { user, loading, hasPermission } = useAuth();
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f4f6f9] text-slate-600 text-sm">
-        Checking session...
-      </div>
-    );
+    return <BrandSplashLoader label="Checking session…" />;
   }
 
   if (!user) {
