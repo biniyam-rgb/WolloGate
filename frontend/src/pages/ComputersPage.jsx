@@ -1,6 +1,10 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { ButtonSpinner, TableSkeletonRows } from '../components/LoadingUI';
+import PaginationBar from '../components/PaginationBar';
 import ProtectedPhoto from '../components/ProtectedPhoto';
+import RowActionsMenu from '../components/RowActionsMenu';
 import { useAuth } from '../context/authContext';
+import { useDisplayPreferences } from '../context/displayPreferencesContext';
 import { apiRequest } from '../lib/api';
 
 const CameraBarcodeScanner = lazy(() => import('../components/CameraBarcodeScanner'));
@@ -38,15 +42,12 @@ function movementStateBadge(state) {
   };
 }
 
-function formatDateTime(iso) {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString();
-}
-
 export default function ComputersPage() {
   const { hasPermission } = useAuth();
+  const { formatDateTime } = useDisplayPreferences();
   const canManage = hasPermission('computers.manage');
   const canVerify = hasPermission('computers.exit_return');
+  const lookingUpRef = useRef(false);
 
   const [activeTab, setActiveTab] = useState(canVerify ? 'verify' : 'registry');
   const [feedback, setFeedback] = useState({ type: '', text: '' });
@@ -66,18 +67,16 @@ export default function ComputersPage() {
 
   // Registry state
   const [computers, setComputers] = useState([]);
+  const [computerMeta, setComputerMeta] = useState({ current_page: 1, last_page: 1, per_page: 10, total: 0 });
   const [allowedTypes, setAllowedTypes] = useState(Object.keys(COMPUTER_TYPE_LABELS));
   const [loadingRegistry, setLoadingRegistry] = useState(canManage);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [ownerTypeFilter, setOwnerTypeFilter] = useState('');
   const [showRegisterForm, setShowRegisterForm] = useState(false);
 
-  // Registration form & owner picker
+  // Registration form & student owner picker
   const [regForm, setRegForm] = useState({
-    owner_type: 'student',
     student_id: '',
-    staff_member_id: '',
     serial_number: '',
     brand: '',
     model: '',
@@ -91,21 +90,41 @@ export default function ComputersPage() {
   const [historyComputer, setHistoryComputer] = useState(null);
   const [historyMovements, setHistoryMovements] = useState([]);
 
+  // Exit email notifications state
+  const [notifications, setNotifications] = useState([]);
+  const [notifStatusFilter, setNotifStatusFilter] = useState('');
+  const [notifSearch, setNotifSearch] = useState('');
+  const [retryingId, setRetryingId] = useState(null);
+
   const fetchComputers = useCallback(
-    async (s = searchTerm, st = statusFilter, ot = ownerTypeFilter) => {
+    async (
+      s = searchTerm,
+      st = statusFilter,
+      pageVal = 1,
+      perPageVal = computerMeta.per_page || 10,
+    ) => {
       if (!canManage) return;
       const params = new URLSearchParams();
       if (s.trim()) params.set('search', s.trim());
       if (st) params.set('status', st);
-      if (ot) params.set('owner_type', ot);
+      params.set('page', String(pageVal));
+      params.set('per_page', String(perPageVal));
       const q = params.toString() ? `?${params.toString()}` : '';
       const data = await apiRequest(`/api/computers${q}`);
       setComputers(data.computers || []);
+      setComputerMeta(
+        data.meta || {
+          current_page: 1,
+          last_page: 1,
+          per_page: perPageVal,
+          total: (data.computers || []).length,
+        },
+      );
       if (Array.isArray(data.allowed_types) && data.allowed_types.length > 0) {
         setAllowedTypes(data.allowed_types);
       }
     },
-    [canManage, searchTerm, statusFilter, ownerTypeFilter],
+    [canManage, searchTerm, statusFilter, computerMeta.per_page],
   );
 
   const fetchRecentMovements = useCallback(async () => {
@@ -114,15 +133,25 @@ export default function ComputersPage() {
     setRecentMovements(data.movements || []);
   }, [canVerify]);
 
-  const fetchOwnerOptions = useCallback(async (type, queryText) => {
-    const endpoint = type === 'staff' ? '/api/staff-members' : '/api/students';
+  const fetchNotifications = useCallback(
+    async (statusVal = notifStatusFilter, searchVal = notifSearch) => {
+      const params = new URLSearchParams();
+      if (statusVal) params.set('status', statusVal);
+      if (searchVal.trim()) params.set('search', searchVal.trim());
+      const q = params.toString() ? `?${params.toString()}` : '';
+      const data = await apiRequest(`/api/notifications${q}`);
+      setNotifications(data.notifications || []);
+    },
+    [notifStatusFilter, notifSearch],
+  );
+
+  const fetchOwnerOptions = useCallback(async (queryText) => {
     const params = new URLSearchParams({ per_page: '20' });
     if (queryText.trim()) {
       params.set('search', queryText.trim());
     }
-    const data = await apiRequest(`${endpoint}?${params.toString()}`);
-    const list = type === 'staff' ? data.staff_members || [] : data.students || [];
-    setOwnerOptions(list);
+    const data = await apiRequest(`/api/students?${params.toString()}`);
+    setOwnerOptions(data.students || []);
   }, []);
 
   useEffect(() => {
@@ -130,8 +159,8 @@ export default function ComputersPage() {
 
     async function init() {
       try {
-        const requests = [apiRequest('/api/checkpoint/options')];
-        if (canManage) requests.push(apiRequest('/api/computers'));
+        const requests = [apiRequest('/api/checkpoint/options'), apiRequest('/api/notifications')];
+        if (canManage) requests.push(apiRequest('/api/computers?per_page=10'));
         if (canVerify) requests.push(apiRequest('/api/computer-verifications/recent'));
 
         const results = await Promise.all(requests);
@@ -139,8 +168,10 @@ export default function ComputersPage() {
 
         let idx = 0;
         const cpData = results[idx++];
+        const notifData = results[idx++];
         const activeCps = cpData.checkpoints || [];
         setCheckpoints(activeCps);
+        setNotifications(notifData.notifications || []);
         if (activeCps.length > 0) {
           setSelectedCheckpointId(String(activeCps[0].id));
         }
@@ -148,6 +179,14 @@ export default function ComputersPage() {
         if (canManage) {
           const compData = results[idx++];
           setComputers(compData.computers || []);
+          setComputerMeta(
+            compData.meta || {
+              current_page: 1,
+              last_page: 1,
+              per_page: 10,
+              total: (compData.computers || []).length,
+            },
+          );
           if (Array.isArray(compData.allowed_types) && compData.allowed_types.length > 0) {
             setAllowedTypes(compData.allowed_types);
           }
@@ -177,12 +216,9 @@ export default function ComputersPage() {
 
     async function loadOwners() {
       try {
-        const endpoint = regForm.owner_type === 'staff' ? '/api/staff-members' : '/api/students';
-        const data = await apiRequest(`${endpoint}?per_page=20`);
+        const data = await apiRequest('/api/students?per_page=20');
         if (!active) return;
-        setOwnerOptions(
-          regForm.owner_type === 'staff' ? data.staff_members || [] : data.students || [],
-        );
+        setOwnerOptions(data.students || []);
       } catch {
         // Keep silent if owner list fails; user can retry search.
       }
@@ -192,12 +228,13 @@ export default function ComputersPage() {
     return () => {
       active = false;
     };
-  }, [showRegisterForm, regForm.owner_type, canManage]);
+  }, [showRegisterForm, canManage]);
 
   const performSerialLookup = useCallback(async (rawSerial) => {
     const trimmed = rawSerial.trim();
-    if (!trimmed) return;
+    if (!trimmed || lookingUpRef.current) return;
 
+    lookingUpRef.current = true;
     setLookingUp(true);
     setFeedback({ type: '', text: '' });
     setCheckSerialMatches(false);
@@ -213,6 +250,7 @@ export default function ComputersPage() {
     } catch (err) {
       setFeedback({ type: 'error', text: extractError(err) });
     } finally {
+      lookingUpRef.current = false;
       setLookingUp(false);
     }
   }, []);
@@ -256,9 +294,13 @@ export default function ComputersPage() {
           notes: verifyNotes.trim() || null,
         }),
       });
-      setFeedback({ type: 'success', text: data.message });
+      const notifSummary = data.notification
+        ? ` Email status (${data.notification.recipient_email}): ${data.notification.status}.`
+        : '';
+      setFeedback({ type: 'success', text: `${data.message}${notifSummary}` });
       await Promise.all([
         fetchRecentMovements(),
+        fetchNotifications().catch(() => {}),
         fetchComputers().catch(() => {}),
         performSerialLookup(lookupResult.scanned_serial),
       ]);
@@ -276,9 +318,8 @@ export default function ComputersPage() {
 
     try {
       const payload = {
-        owner_type: regForm.owner_type,
-        student_id: regForm.owner_type === 'student' ? Number(regForm.student_id) : null,
-        staff_member_id: regForm.owner_type === 'staff' ? Number(regForm.staff_member_id) : null,
+        owner_type: 'student',
+        student_id: Number(regForm.student_id),
         serial_number: regForm.serial_number,
         brand: regForm.brand,
         model: regForm.model,
@@ -291,9 +332,7 @@ export default function ComputersPage() {
       });
       setFeedback({ type: 'success', text: data.message });
       setRegForm({
-        owner_type: 'student',
         student_id: '',
-        staff_member_id: '',
         serial_number: '',
         brand: '',
         model: '',
@@ -339,6 +378,23 @@ export default function ComputersPage() {
     }
   }
 
+  async function handleRetryNotification(item) {
+    setRetryingId(item.id);
+    setFeedback({ type: '', text: '' });
+    try {
+      const data = await apiRequest(`/api/notifications/${item.id}/retry`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setFeedback({ type: 'success', text: data.message });
+      await fetchNotifications();
+    } catch (err) {
+      setFeedback({ type: 'error', text: extractError(err) });
+    } finally {
+      setRetryingId(null);
+    }
+  }
+
   const checklistReady = Boolean(lookupResult?.found && checkSerialMatches && checkOwnerMatches);
 
   return (
@@ -368,9 +424,23 @@ export default function ComputersPage() {
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              Registered Computers ({computers.length})
+              Registered Computers ({computerMeta.total || computers.length})
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('notifications');
+              fetchNotifications().catch(() => {});
+            }}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold cursor-pointer transition ${
+              activeTab === 'notifications'
+                ? 'bg-[#0f2942] text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Exit Email Logs ({notifications.length})
+          </button>
         </div>
 
         {canManage && activeTab === 'registry' && (
@@ -446,9 +516,10 @@ export default function ComputersPage() {
               <button
                 type="submit"
                 disabled={lookingUp || !serialQuery.trim()}
-                className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 px-6 py-2.5 text-sm font-semibold text-white cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 disabled:cursor-not-allowed px-6 py-2.5 text-sm font-semibold text-white cursor-pointer whitespace-nowrap"
               >
-                {lookingUp ? 'Searching...' : 'Search Serial'}
+                {lookingUp && <ButtonSpinner className="h-3.5 w-3.5 text-white" />}
+                {lookingUp ? 'Verifying…' : 'Verify Serial'}
               </button>
               <button
                 type="button"
@@ -508,13 +579,12 @@ export default function ComputersPage() {
                     />
 
                     <dl className="grid grid-cols-3 gap-x-4 gap-y-2 text-sm flex-1 w-full">
-                      <dt className="text-slate-500">Owner</dt>
+                      <dt className="text-slate-500">Student</dt>
                       <dd className="col-span-2 font-semibold text-slate-900">
-                        {lookupResult.computer.owner?.full_name} (
-                        {lookupResult.computer.owner_type === 'staff' ? 'Staff' : 'Student'})
+                        {lookupResult.computer.owner?.full_name}
                       </dd>
 
-                      <dt className="text-slate-500">Owner ID</dt>
+                      <dt className="text-slate-500">Student ID</dt>
                       <dd className="col-span-2 font-mono text-slate-800">
                         {lookupResult.computer.owner?.identifier}
                       </dd>
@@ -688,50 +758,28 @@ export default function ComputersPage() {
               className="rounded-xl bg-white p-6 border border-slate-200 shadow-xs space-y-4"
             >
               <h3 className="text-base font-semibold text-slate-900">
-                Register Personal Computer
+                Register Student Computer
               </h3>
               <p className="text-xs text-slate-500">
-                Active serial numbers cannot be duplicated. Owners must have an email address on file.
+                Active serial numbers cannot be duplicated. Students must have an email address on file.
               </p>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Owner Type
-                  </label>
-                  <select
-                    value={regForm.owner_type}
-                    onChange={(e) => {
-                      setOwnerSearch('');
-                      setRegForm({
-                        ...regForm,
-                        owner_type: e.target.value,
-                        student_id: '',
-                        staff_member_id: '',
-                      });
-                    }}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                  >
-                    <option value="student">Student</option>
-                    <option value="staff">Staff Member</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Filter Owner List
+                    Search Student
                   </label>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={ownerSearch}
                       onChange={(e) => setOwnerSearch(e.target.value)}
-                      placeholder="Search by name or ID..."
+                      placeholder="Search by student name or university ID..."
                       className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     />
                     <button
                       type="button"
-                      onClick={() => fetchOwnerOptions(regForm.owner_type, ownerSearch)}
+                      onClick={() => fetchOwnerOptions(ownerSearch)}
                       className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
                     >
                       Find
@@ -741,28 +789,23 @@ export default function ComputersPage() {
 
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Select {regForm.owner_type === 'staff' ? 'Staff Owner' : 'Student Owner'}
+                    Select Student Owner
                   </label>
                   <select
                     required
-                    value={regForm.owner_type === 'staff' ? regForm.staff_member_id : regForm.student_id}
+                    value={regForm.student_id}
                     onChange={(e) =>
                       setRegForm({
                         ...regForm,
-                        student_id: regForm.owner_type === 'student' ? e.target.value : '',
-                        staff_member_id: regForm.owner_type === 'staff' ? e.target.value : '',
+                        student_id: e.target.value,
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
-                    <option value="">Choose an owner...</option>
+                    <option value="">Choose a student...</option>
                     {ownerOptions.map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.full_name} (
-                        {regForm.owner_type === 'staff'
-                          ? item.staff_number || `STF-${item.id}`
-                          : item.student_number}
-                        ) — {item.email || 'NO EMAIL'}
+                        {item.full_name} ({item.student_number}) — {item.email || 'NO EMAIL'}
                       </option>
                     ))}
                   </select>
@@ -873,7 +916,7 @@ export default function ComputersPage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                fetchComputers(searchTerm, statusFilter, ownerTypeFilter).catch((err) =>
+                fetchComputers(searchTerm, statusFilter, 1).catch((err) =>
                   setFeedback({ type: 'error', text: extractError(err) }),
                 );
               }}
@@ -883,18 +926,9 @@ export default function ComputersPage() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search by serial number, code, brand, or owner..."
+                placeholder="Search by serial number, code, brand, or student..."
                 className="flex-1 min-w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
-              <select
-                value={ownerTypeFilter}
-                onChange={(e) => setOwnerTypeFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                <option value="">All Owners</option>
-                <option value="student">Students</option>
-                <option value="staff">Staff</option>
-              </select>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
@@ -913,7 +947,7 @@ export default function ComputersPage() {
             </form>
 
             {loadingRegistry ? (
-              <div className="p-6 text-sm text-slate-500">Loading registered computers...</div>
+              <TableSkeletonRows rows={6} columns={5} />
             ) : computers.length === 0 ? (
               <div className="p-6 text-sm text-slate-500">
                 No computers registered yet. Click <strong>+ Register Computer</strong> above to add one.
@@ -947,8 +981,8 @@ export default function ComputersPage() {
                             <span className="text-slate-900 font-medium">
                               {c.owner?.full_name || '—'}
                             </span>
-                            <span className="block text-xs text-slate-500">
-                              {c.owner?.identifier} ({c.owner_type})
+                            <span className="block font-mono text-xs text-slate-500">
+                              {c.owner?.identifier}
                             </span>
                           </td>
                           <td className="px-4 py-3">
@@ -969,32 +1003,166 @@ export default function ComputersPage() {
                               {c.status === 'active' ? 'Active' : 'Inactive'}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-right space-x-3 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => openHistory(c)}
-                              className="text-xs font-medium text-[#0f2942] hover:underline cursor-pointer"
-                            >
-                              History
-                            </button>
-                            {c.status === 'active' && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeactivateComputer(c)}
-                                className="text-xs font-medium text-rose-700 hover:underline cursor-pointer"
-                              >
-                                Deactivate
-                              </button>
-                            )}
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <RowActionsMenu
+                              label={`Actions for ${c.registration_code}`}
+                              actions={[
+                                {
+                                  label: 'History',
+                                  tone: 'primary',
+                                  onClick: () => openHistory(c),
+                                },
+                                {
+                                  label: 'Deactivate',
+                                  tone: 'danger',
+                                  hidden: c.status !== 'active',
+                                  onClick: () => handleDeactivateComputer(c),
+                                },
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
+                <PaginationBar
+                  meta={computerMeta}
+                  itemLabel="computer(s)"
+                  onPageChange={(nextPage) =>
+                    fetchComputers(searchTerm, statusFilter, nextPage).catch((err) =>
+                      setFeedback({ type: 'error', text: extractError(err) }),
+                    )
+                  }
+                  onPerPageChange={(nextSize) =>
+                    fetchComputers(searchTerm, statusFilter, 1, nextSize).catch((err) =>
+                      setFeedback({ type: 'error', text: extractError(err) }),
+                    )
+                  }
+                />
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {activeTab === 'notifications' && (
+        <div className="rounded-xl bg-white border border-slate-200 shadow-xs overflow-hidden">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              fetchNotifications(notifStatusFilter, notifSearch).catch((err) =>
+                setFeedback({ type: 'error', text: extractError(err) }),
+              );
+            }}
+            className="p-4 border-b border-slate-200 flex flex-wrap gap-2"
+          >
+            <input
+              type="text"
+              value={notifSearch}
+              onChange={(e) => setNotifSearch(e.target.value)}
+              placeholder="Search by owner email, serial number, or registration code..."
+              className="flex-1 min-w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <select
+              value={notifStatusFilter}
+              onChange={(e) => {
+                const next = e.target.value;
+                setNotifStatusFilter(next);
+                fetchNotifications(next, notifSearch).catch((err) =>
+                  setFeedback({ type: 'error', text: extractError(err) }),
+                );
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">All Statuses</option>
+              <option value="sent">Sent</option>
+              <option value="pending">Pending (Queued)</option>
+              <option value="failed">Failed</option>
+              <option value="skipped">Skipped</option>
+            </select>
+            <button
+              type="submit"
+              className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-medium text-white cursor-pointer"
+            >
+              Filter
+            </button>
+          </form>
+
+          {notifications.length === 0 ? (
+            <div className="p-6 text-sm text-slate-500">
+              No exit email notifications recorded yet. Valid computer exits automatically trigger owner email alerts.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-3">Recipient</th>
+                    <th className="px-4 py-3">Computer / Gate</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Timestamp</th>
+                    <th className="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {notifications.map((n) => (
+                    <tr key={n.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <span className="font-medium text-slate-900">{n.recipient_email}</span>
+                        <span className="block text-xs text-slate-500 capitalize">
+                          {n.recipient_type || 'owner'} · {n.attempts} attempt(s)
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="font-mono text-xs font-semibold text-slate-900">
+                          {n.computer?.serial_number || '—'} ({n.computer?.registration_code || '—'})
+                        </span>
+                        <span className="block text-xs text-slate-500">
+                          {n.checkpoint_name || '—'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                            n.status === 'sent'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : n.status === 'pending'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : n.status === 'skipped'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          {n.status}
+                        </span>
+                        {n.error_message && (
+                          <span className="block text-[11px] text-rose-600 mt-1 max-w-xs truncate">
+                            {n.error_message}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {formatDateTime(n.sent_at || n.last_attempted_at || n.created_at)}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {n.status !== 'sent' && n.status !== 'skipped' && (
+                          <button
+                            type="button"
+                            disabled={retryingId === n.id}
+                            onClick={() => handleRetryNotification(n)}
+                            className="text-xs font-medium text-[#0f2942] hover:underline disabled:opacity-50 cursor-pointer"
+                          >
+                            {retryingId === n.id ? 'Retrying...' : 'Retry Email'}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

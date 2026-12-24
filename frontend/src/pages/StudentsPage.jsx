@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
+import { TableSkeletonRows } from '../components/LoadingUI';
+import PaginationBar from '../components/PaginationBar';
 import ProtectedPhoto from '../components/ProtectedPhoto';
+import RowActionsMenu from '../components/RowActionsMenu';
+import StudentDetailModal from '../components/StudentDetailModal';
 import { useAuth } from '../context/authContext';
+import { useDisplayPreferences } from '../context/displayPreferencesContext';
 import { apiRequest } from '../lib/api';
+import { invalidateProtectedPhoto } from '../lib/photoCache';
 
 const EMPTY_STUDENT_FORM = {
   student_number: '',
@@ -13,18 +19,7 @@ const EMPTY_STUDENT_FORM = {
   program: '',
   year_batch: '',
   academic_status: 'active',
-  is_temporary: false,
   reason: '',
-};
-
-const EMPTY_STAFF_MEMBER_FORM = {
-  staff_number: '',
-  full_name: '',
-  email: '',
-  phone: '',
-  department: '',
-  job_title: '',
-  is_temporary: false,
 };
 
 function statusBadgeClass(code) {
@@ -45,67 +40,66 @@ function extractError(err) {
 }
 
 export default function StudentsPage() {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const { formatDateTime } = useDisplayPreferences();
+  const isAdmin = user?.role?.slug === 'admin';
   const canManage = hasPermission('students.manage');
+  const canEditStudents = canManage && !isAdmin;
+  const canChangeStudentPhoto = canManage && !isAdmin;
 
-  const [activeTab, setActiveTab] = useState('students');
   const [feedback, setFeedback] = useState({ type: '', text: '' });
 
   // Student state
   const [students, setStudents] = useState([]);
+  const [studentMeta, setStudentMeta] = useState({ current_page: 1, last_page: 1, per_page: 10, total: 0 });
   const [statuses, setStatuses] = useState([]);
   const [studentSearch, setStudentSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [tempFilter, setTempFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
   const [loadingStudents, setLoadingStudents] = useState(true);
+  const [viewStudentId, setViewStudentId] = useState(null);
 
-  const [showCreateStudent, setShowCreateStudent] = useState(false);
-  const [createStudentForm, setCreateStudentForm] = useState(EMPTY_STUDENT_FORM);
   const [editingStudent, setEditingStudent] = useState(null);
   const [editStudentForm, setEditStudentForm] = useState(EMPTY_STUDENT_FORM);
 
   const [historyTarget, setHistoryTarget] = useState(null);
   const [historyItems, setHistoryItems] = useState([]);
 
-  // Staff member state
-  const [staffMembers, setStaffMembers] = useState([]);
-  const [staffSearch, setStaffSearch] = useState('');
-  const [loadingStaff, setLoadingStaff] = useState(true);
-  const [showCreateStaff, setShowCreateStaff] = useState(false);
-  const [createStaffForm, setCreateStaffForm] = useState(EMPTY_STAFF_MEMBER_FORM);
-  const [editingStaff, setEditingStaff] = useState(null);
-  const [editStaffForm, setEditStaffForm] = useState(EMPTY_STAFF_MEMBER_FORM);
-
-  // Photo modal state
-  const [photoTarget, setPhotoTarget] = useState(null); // { type: 'student' | 'staff', record }
+  // Photo modal state (used by IT Officers when updating student photos)
+  const [photoTarget, setPhotoTarget] = useState(null); // student record
   const [photoFile, setPhotoFile] = useState(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const fetchStudents = useCallback(
-    async (searchVal = studentSearch, statusVal = statusFilter, tempVal = tempFilter) => {
+    async (
+      searchVal = studentSearch,
+      statusVal = statusFilter,
+      sourceVal = sourceFilter,
+      pageVal = 1,
+      perPageVal = studentMeta.per_page || 10,
+    ) => {
       const params = new URLSearchParams();
       if (searchVal.trim()) params.set('search', searchVal.trim());
       if (statusVal) params.set('academic_status', statusVal);
-      if (tempVal !== '') params.set('is_temporary', tempVal);
+      if (sourceVal) params.set('data_source', sourceVal);
+      params.set('page', String(pageVal));
+      params.set('per_page', String(perPageVal));
       const query = params.toString() ? `?${params.toString()}` : '';
       const data = await apiRequest(`/api/students${query}`);
       setStudents(data.students || []);
+      setStudentMeta(
+        data.meta || {
+          current_page: 1,
+          last_page: 1,
+          per_page: perPageVal,
+          total: (data.students || []).length,
+        },
+      );
       if (Array.isArray(data.academic_statuses)) {
         setStatuses(data.academic_statuses);
       }
     },
-    [studentSearch, statusFilter, tempFilter],
-  );
-
-  const fetchStaffMembers = useCallback(
-    async (searchVal = staffSearch) => {
-      const params = new URLSearchParams();
-      if (searchVal.trim()) params.set('search', searchVal.trim());
-      const query = params.toString() ? `?${params.toString()}` : '';
-      const data = await apiRequest(`/api/staff-members${query}`);
-      setStaffMembers(data.staff_members || []);
-    },
-    [staffSearch],
+    [studentSearch, statusFilter, sourceFilter, studentMeta.per_page],
   );
 
   useEffect(() => {
@@ -113,21 +107,24 @@ export default function StudentsPage() {
 
     async function init() {
       try {
-        const [studentData, staffData] = await Promise.all([
-          apiRequest('/api/students'),
-          apiRequest('/api/staff-members'),
-        ]);
+        const studentData = await apiRequest('/api/students?per_page=10');
         if (!active) return;
         setStudents(studentData.students || []);
+        setStudentMeta(
+          studentData.meta || {
+            current_page: 1,
+            last_page: 1,
+            per_page: 10,
+            total: (studentData.students || []).length,
+          },
+        );
         setStatuses(studentData.academic_statuses || []);
-        setStaffMembers(staffData.staff_members || []);
       } catch (err) {
         if (!active) return;
         setFeedback({ type: 'error', text: extractError(err) });
       } finally {
         if (active) {
           setLoadingStudents(false);
-          setLoadingStaff(false);
         }
       }
     }
@@ -137,23 +134,6 @@ export default function StudentsPage() {
       active = false;
     };
   }, []);
-
-  async function handleCreateStudent(event) {
-    event.preventDefault();
-    setFeedback({ type: '', text: '' });
-    try {
-      const data = await apiRequest('/api/students', {
-        method: 'POST',
-        body: JSON.stringify(createStudentForm),
-      });
-      setFeedback({ type: 'success', text: data.message });
-      setCreateStudentForm(EMPTY_STUDENT_FORM);
-      setShowCreateStudent(false);
-      await fetchStudents();
-    } catch (err) {
-      setFeedback({ type: 'error', text: extractError(err) });
-    }
-  }
 
   function startEditStudent(student) {
     setEditingStudent(student);
@@ -167,7 +147,6 @@ export default function StudentsPage() {
       program: student.program || '',
       year_batch: student.year_batch || '',
       academic_status: student.academic_status || 'active',
-      is_temporary: Boolean(student.is_temporary),
       reason: '',
     });
   }
@@ -199,52 +178,6 @@ export default function StudentsPage() {
     }
   }
 
-  async function handleCreateStaff(event) {
-    event.preventDefault();
-    setFeedback({ type: '', text: '' });
-    try {
-      const data = await apiRequest('/api/staff-members', {
-        method: 'POST',
-        body: JSON.stringify(createStaffForm),
-      });
-      setFeedback({ type: 'success', text: data.message });
-      setCreateStaffForm(EMPTY_STAFF_MEMBER_FORM);
-      setShowCreateStaff(false);
-      await fetchStaffMembers();
-    } catch (err) {
-      setFeedback({ type: 'error', text: extractError(err) });
-    }
-  }
-
-  function startEditStaff(member) {
-    setEditingStaff(member);
-    setEditStaffForm({
-      staff_number: member.staff_number || '',
-      full_name: member.full_name || '',
-      email: member.email || '',
-      phone: member.phone || '',
-      department: member.department || '',
-      job_title: member.job_title || '',
-      is_temporary: Boolean(member.is_temporary),
-    });
-  }
-
-  async function handleEditStaff(event) {
-    event.preventDefault();
-    setFeedback({ type: '', text: '' });
-    try {
-      const data = await apiRequest(`/api/staff-members/${editingStaff.id}`, {
-        method: 'PUT',
-        body: JSON.stringify(editStaffForm),
-      });
-      setFeedback({ type: 'success', text: data.message });
-      setEditingStaff(null);
-      await fetchStaffMembers();
-    } catch (err) {
-      setFeedback({ type: 'error', text: extractError(err) });
-    }
-  }
-
   async function handleUploadPhoto(event) {
     event.preventDefault();
     if (!photoFile || !photoTarget) return;
@@ -256,27 +189,16 @@ export default function StudentsPage() {
       const formData = new FormData();
       formData.append('photo', photoFile);
 
-      const endpoint =
-        photoTarget.type === 'student'
-          ? `/api/students/${photoTarget.record.id}/photo`
-          : `/api/staff-members/${photoTarget.record.id}/photo`;
-
-      const data = await apiRequest(endpoint, {
+      const data = await apiRequest(`/api/students/${photoTarget.id}/photo`, {
         method: 'POST',
         body: formData,
       });
 
-      const updatedRecord =
-        photoTarget.type === 'student' ? data.student : data.staff_member;
-      setPhotoTarget({ ...photoTarget, record: updatedRecord });
+      if (data.student?.photo_url) invalidateProtectedPhoto(data.student.photo_url);
+      setPhotoTarget(data.student);
       setPhotoFile(null);
       setFeedback({ type: 'success', text: data.message });
-
-      if (photoTarget.type === 'student') {
-        await fetchStudents();
-      } else {
-        await fetchStaffMembers();
-      }
+      await fetchStudents();
     } catch (err) {
       setFeedback({ type: 'error', text: extractError(err) });
     } finally {
@@ -287,50 +209,9 @@ export default function StudentsPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('students')}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold cursor-pointer transition ${
-              activeTab === 'students'
-                ? 'bg-[#0f2942] text-white'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            Students ({students.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('staff')}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold cursor-pointer transition ${
-              activeTab === 'staff'
-                ? 'bg-[#0f2942] text-white'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            Staff Owners ({staffMembers.length})
-          </button>
-        </div>
-
-        {canManage && activeTab === 'students' && (
-          <button
-            type="button"
-            onClick={() => setShowCreateStudent((prev) => !prev)}
-            className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
-          >
-            {showCreateStudent ? 'Close Form' : '+ Add Student / Temporary Record'}
-          </button>
-        )}
-
-        {canManage && activeTab === 'staff' && (
-          <button
-            type="button"
-            onClick={() => setShowCreateStaff((prev) => !prev)}
-            className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
-          >
-            {showCreateStaff ? 'Close Form' : '+ Add Staff Owner'}
-          </button>
-        )}
+        <span className="rounded-full bg-white border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700">
+          {studentMeta.total || students.length} total student(s)
+        </span>
       </div>
 
       {feedback.text && (
@@ -350,7 +231,7 @@ export default function StudentsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Protected Photo: {photoTarget.record.full_name}
+                Protected Photo: {photoTarget.full_name}
               </h3>
               <p className="text-xs text-slate-500">
                 Stored privately on the server and streamed only via permission-checked API routes.
@@ -370,12 +251,12 @@ export default function StudentsPage() {
 
           <div className="flex flex-wrap items-center gap-6">
             <ProtectedPhoto
-              path={photoTarget.record.photo_url}
-              alt={photoTarget.record.full_name}
+              path={photoTarget.photo_url}
+              alt={photoTarget.full_name}
               className="h-32 w-28 rounded-xl object-cover border border-slate-200"
             />
 
-            {canManage && (
+            {canChangeStudentPhoto && (
               <form onSubmit={handleUploadPhoto} className="flex-1 min-w-64 space-y-3">
                 <input
                   type="file"
@@ -397,141 +278,14 @@ export default function StudentsPage() {
         </section>
       )}
 
-      {activeTab === 'students' && (
-        <div className="space-y-5">
-          {showCreateStudent && (
-            <form
-              onSubmit={handleCreateStudent}
-              className="rounded-xl bg-white p-6 border border-slate-200 shadow-xs space-y-4"
-            >
-              <h3 className="text-base font-semibold text-slate-900">
-                Create Student Record
-              </h3>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="University ID (e.g. WU/1001/16)"
-                  value={createStudentForm.student_number}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, student_number: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Full Name"
-                  value={createStudentForm.full_name}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, full_name: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="email"
-                  placeholder="Email (optional; required for PC)"
-                  value={createStudentForm.email}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, email: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Phone (optional)"
-                  value={createStudentForm.phone}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, phone: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Department"
-                  value={createStudentForm.department}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, department: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="College / Faculty"
-                  value={createStudentForm.faculty_college}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, faculty_college: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Program (e.g. BSc)"
-                  value={createStudentForm.program}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, program: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Year / Batch"
-                  value={createStudentForm.year_batch}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, year_batch: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <select
-                  value={createStudentForm.academic_status}
-                  onChange={(e) =>
-                    setCreateStudentForm({ ...createStudentForm, academic_status: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  {statuses.map((st) => (
-                    <option key={st.code} value={st.code}>
-                      {st.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={createStudentForm.is_temporary}
-                  onChange={(e) =>
-                    setCreateStudentForm({
-                      ...createStudentForm,
-                      is_temporary: e.target.checked,
-                      academic_status: e.target.checked ? 'pending_verification' : 'active',
-                    })
-                  }
-                  className="rounded border-slate-300"
-                />
-                Mark as unofficial temporary record (for computer registration prior to official import)
-              </label>
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateStudent(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
-                >
-                  Save Student
-                </button>
-              </div>
-            </form>
+      <div className="space-y-5">
+          {isAdmin && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+              Official student records and photos come from the main university system via Excel import. Administrators can view records and history, but cannot edit, delete, or change student photos.
+            </div>
           )}
 
-          {editingStudent && (
+          {canEditStudents && editingStudent && (
             <form
               onSubmit={handleEditStudent}
               className="rounded-xl bg-white p-6 border border-[#2f5d8c] shadow-sm space-y-4"
@@ -657,7 +411,7 @@ export default function StudentsPage() {
                         )}
                       </div>
                       <span className="text-xs text-slate-500">
-                        {entry.changed_at ? new Date(entry.changed_at).toLocaleString() : ''}
+                        {entry.changed_at ? formatDateTime(entry.changed_at) : ''}
                         {entry.changed_by ? ` · ${entry.changed_by.username}` : ''}
                       </span>
                     </div>
@@ -671,7 +425,7 @@ export default function StudentsPage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                fetchStudents(studentSearch, statusFilter, tempFilter).catch((err) =>
+                fetchStudents(studentSearch, statusFilter, sourceFilter, 1).catch((err) =>
                   setFeedback({ type: 'error', text: extractError(err) }),
                 );
               }}
@@ -689,7 +443,7 @@ export default function StudentsPage() {
                 onChange={(e) => {
                   const next = e.target.value;
                   setStatusFilter(next);
-                  fetchStudents(studentSearch, next, tempFilter).catch((err) =>
+                  fetchStudents(studentSearch, next, sourceFilter, 1).catch((err) =>
                     setFeedback({ type: 'error', text: extractError(err) }),
                   );
                 }}
@@ -703,19 +457,19 @@ export default function StudentsPage() {
                 ))}
               </select>
               <select
-                value={tempFilter}
+                value={sourceFilter}
                 onChange={(e) => {
                   const next = e.target.value;
-                  setTempFilter(next);
-                  fetchStudents(studentSearch, statusFilter, next).catch((err) =>
+                  setSourceFilter(next);
+                  fetchStudents(studentSearch, statusFilter, next, 1).catch((err) =>
                     setFeedback({ type: 'error', text: extractError(err) }),
                   );
                 }}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
               >
                 <option value="">All Sources</option>
-                <option value="false">Official Only</option>
-                <option value="true">Temporary Only</option>
+                <option value="excel_import">Excel Imported</option>
+                <option value="manual">Manual</option>
               </select>
               <button
                 type="submit"
@@ -726,10 +480,10 @@ export default function StudentsPage() {
             </form>
 
             {loadingStudents ? (
-              <div className="p-6 text-sm text-slate-500">Loading students...</div>
+              <TableSkeletonRows rows={6} columns={5} />
             ) : students.length === 0 ? (
               <div className="p-6 text-sm text-slate-500">
-                No student records found yet. Add a student or import an Excel sheet.
+                No student records found yet. Import an Excel sheet from Student data import.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -737,7 +491,7 @@ export default function StudentsPage() {
                   <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-3">Student</th>
-                      <th className="px-4 py-3">Department / College</th>
+                      <th className="px-4 py-3">Department / Program</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3">Source</th>
                       <th className="px-4 py-3 text-right">Actions</th>
@@ -747,20 +501,52 @@ export default function StudentsPage() {
                     {students.map((student) => (
                       <tr key={student.id} className="hover:bg-slate-50">
                         <td className="px-4 py-3">
-                          <span className="font-semibold text-slate-900">
-                            {student.full_name}
-                          </span>
-                          <span className="block font-mono text-xs text-slate-500">
-                            {student.student_number}
-                          </span>
-                          {student.email && (
-                            <span className="block text-xs text-slate-500">{student.email}</span>
-                          )}
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                canChangeStudentPhoto
+                                  ? setPhotoTarget(student)
+                                  : setViewStudentId(student.id)
+                              }
+                              title={
+                                canChangeStudentPhoto
+                                  ? 'View or update student photo'
+                                  : 'View student details'
+                              }
+                              className="shrink-0 cursor-pointer"
+                            >
+                              <ProtectedPhoto
+                                path={student.photo_url}
+                                alt={student.full_name}
+                                className="h-12 w-10 rounded-lg object-cover border border-slate-200"
+                              />
+                            </button>
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => setViewStudentId(student.id)}
+                                className="font-semibold text-slate-900 hover:text-[#0f2942] hover:underline text-left cursor-pointer"
+                              >
+                                {student.full_name}
+                              </button>
+                              <span className="block font-mono text-xs text-slate-500">
+                                {student.student_number}
+                              </span>
+                              {(student.email || student.phone) && (
+                                <span className="block text-xs text-slate-500">
+                                  {[student.email, student.phone].filter(Boolean).join(' · ')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-slate-700">
                           <span>{student.department || '—'}</span>
                           <span className="block text-xs text-slate-500">
-                            {[student.faculty_college, student.year_batch].filter(Boolean).join(' · ') || '—'}
+                            {[student.faculty_college, student.program, student.year_batch]
+                              .filter(Boolean)
+                              .join(' · ') || '—'}
                           </span>
                         </td>
                         <td className="px-4 py-3">
@@ -773,313 +559,71 @@ export default function StudentsPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          {student.is_temporary ? (
-                            <span className="rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
-                              Temporary
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-600">{student.data_source}</span>
-                          )}
+                          <span className="text-xs text-slate-600">{student.data_source}</span>
                         </td>
-                        <td className="px-4 py-3 text-right space-x-3 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => setPhotoTarget({ type: 'student', record: student })}
-                            className="text-xs font-medium text-[#0f2942] hover:underline cursor-pointer"
-                          >
-                            {student.has_photo ? 'Photo' : 'Add Photo'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openHistory(student)}
-                            className="text-xs font-medium text-slate-700 hover:underline cursor-pointer"
-                          >
-                            History
-                          </button>
-                          {canManage && (
-                            <button
-                              type="button"
-                              onClick={() => startEditStudent(student)}
-                              className="text-xs font-medium text-[#0f2942] hover:underline cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                          )}
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <RowActionsMenu
+                            label={`Actions for ${student.full_name}`}
+                            actions={[
+                              {
+                                label: 'View Details',
+                                tone: 'primary',
+                                onClick: () => setViewStudentId(student.id),
+                              },
+                              {
+                                label: student.has_photo ? 'Change Photo' : 'Add Photo',
+                                tone: 'primary',
+                                hidden: !canChangeStudentPhoto,
+                                onClick: () => setPhotoTarget(student),
+                              },
+                              {
+                                label: 'History',
+                                onClick: () => openHistory(student),
+                              },
+                              {
+                                label: 'Edit',
+                                tone: 'primary',
+                                hidden: !canEditStudents,
+                                onClick: () => startEditStudent(student),
+                              },
+                            ]}
+                          />
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                <PaginationBar
+                  meta={studentMeta}
+                  itemLabel="student(s)"
+                  onPageChange={(nextPage) =>
+                    fetchStudents(studentSearch, statusFilter, sourceFilter, nextPage).catch((err) =>
+                      setFeedback({ type: 'error', text: extractError(err) }),
+                    )
+                  }
+                  onPerPageChange={(nextSize) =>
+                    fetchStudents(studentSearch, statusFilter, sourceFilter, 1, nextSize).catch((err) =>
+                      setFeedback({ type: 'error', text: extractError(err) }),
+                    )
+                  }
+                />
               </div>
             )}
           </section>
-        </div>
-      )}
+      </div>
 
-      {activeTab === 'staff' && (
-        <div className="space-y-5">
-          {showCreateStaff && (
-            <form
-              onSubmit={handleCreateStaff}
-              className="rounded-xl bg-white p-6 border border-slate-200 shadow-xs space-y-4"
-            >
-              <h3 className="text-base font-semibold text-slate-900">
-                New University Staff Owner Record
-              </h3>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <input
-                  type="text"
-                  placeholder="Staff Number (optional for temporary)"
-                  value={createStaffForm.staff_number}
-                  onChange={(e) =>
-                    setCreateStaffForm({ ...createStaffForm, staff_number: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Full Name"
-                  value={createStaffForm.full_name}
-                  onChange={(e) =>
-                    setCreateStaffForm({ ...createStaffForm, full_name: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="email"
-                  placeholder="Email"
-                  value={createStaffForm.email}
-                  onChange={(e) =>
-                    setCreateStaffForm({ ...createStaffForm, email: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Phone"
-                  value={createStaffForm.phone}
-                  onChange={(e) =>
-                    setCreateStaffForm({ ...createStaffForm, phone: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Department"
-                  value={createStaffForm.department}
-                  onChange={(e) =>
-                    setCreateStaffForm({ ...createStaffForm, department: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Job Title"
-                  value={createStaffForm.job_title}
-                  onChange={(e) =>
-                    setCreateStaffForm({ ...createStaffForm, job_title: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={createStaffForm.is_temporary}
-                  onChange={(e) =>
-                    setCreateStaffForm({ ...createStaffForm, is_temporary: e.target.checked })
-                  }
-                  className="rounded border-slate-300"
-                />
-                Mark as temporary staff owner record
-              </label>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateStaff(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
-                >
-                  Save Staff Owner
-                </button>
-              </div>
-            </form>
-          )}
-
-          {editingStaff && (
-            <form
-              onSubmit={handleEditStaff}
-              className="rounded-xl bg-white p-6 border border-[#2f5d8c] shadow-sm space-y-4"
-            >
-              <h3 className="text-base font-semibold text-slate-900">
-                Edit Staff Owner: {editingStaff.full_name}
-              </h3>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <input
-                  type="text"
-                  placeholder="Staff Number"
-                  value={editStaffForm.staff_number}
-                  onChange={(e) =>
-                    setEditStaffForm({ ...editStaffForm, staff_number: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  required
-                  value={editStaffForm.full_name}
-                  onChange={(e) =>
-                    setEditStaffForm({ ...editStaffForm, full_name: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="email"
-                  placeholder="Email"
-                  value={editStaffForm.email}
-                  onChange={(e) =>
-                    setEditStaffForm({ ...editStaffForm, email: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Department"
-                  value={editStaffForm.department}
-                  onChange={(e) =>
-                    setEditStaffForm({ ...editStaffForm, department: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Job Title"
-                  value={editStaffForm.job_title}
-                  onChange={(e) =>
-                    setEditStaffForm({ ...editStaffForm, job_title: e.target.value })
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingStaff(null)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
-                >
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          )}
-
-          <section className="rounded-xl bg-white border border-slate-200 shadow-xs overflow-hidden">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                fetchStaffMembers(staffSearch).catch((err) =>
-                  setFeedback({ type: 'error', text: extractError(err) }),
-                );
-              }}
-              className="p-4 border-b border-slate-200 flex gap-2"
-            >
-              <input
-                type="text"
-                value={staffSearch}
-                onChange={(e) => setStaffSearch(e.target.value)}
-                placeholder="Search staff owners by staff ID, name, email, or department..."
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-medium text-white cursor-pointer"
-              >
-                Search
-              </button>
-            </form>
-
-            {loadingStaff ? (
-              <div className="p-6 text-sm text-slate-500">Loading staff owner records...</div>
-            ) : staffMembers.length === 0 ? (
-              <div className="p-6 text-sm text-slate-500">
-                No university staff owner records added yet.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
-                    <tr>
-                      <th className="px-4 py-3">Staff Member</th>
-                      <th className="px-4 py-3">Department / Title</th>
-                      <th className="px-4 py-3">Source</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {staffMembers.map((member) => (
-                      <tr key={member.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3">
-                          <span className="font-semibold text-slate-900">{member.full_name}</span>
-                          <span className="block font-mono text-xs text-slate-500">
-                            {member.staff_number || 'No staff ID'}
-                          </span>
-                          {member.email && (
-                            <span className="block text-xs text-slate-500">{member.email}</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          <span>{member.department || '—'}</span>
-                          <span className="block text-xs text-slate-500">
-                            {member.job_title || '—'}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          {member.is_temporary ? (
-                            <span className="rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
-                              Temporary
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-600">{member.data_source}</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right space-x-3 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => setPhotoTarget({ type: 'staff', record: member })}
-                            className="text-xs font-medium text-[#0f2942] hover:underline cursor-pointer"
-                          >
-                            {member.has_photo ? 'Photo' : 'Add Photo'}
-                          </button>
-                          {canManage && (
-                            <button
-                              type="button"
-                              onClick={() => startEditStaff(member)}
-                              className="text-xs font-medium text-[#0f2942] hover:underline cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
+      {viewStudentId && (
+        <StudentDetailModal
+          studentId={viewStudentId}
+          onClose={() => setViewStudentId(null)}
+          onManagePhoto={
+            canChangeStudentPhoto
+              ? (student) => setPhotoTarget(student)
+              : null
+          }
+          onEdit={canEditStudents ? (student) => startEditStudent(student) : null}
+          onDelete={null}
+        />
       )}
     </div>
   );
