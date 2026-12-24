@@ -6,10 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Checkpoint;
 use App\Models\Computer;
 use App\Models\ComputerMovement;
-use App\Models\StaffMember;
 use App\Models\Student;
 use App\Models\SystemSetting;
 use App\Services\AuditLogger;
+use App\Services\ComputerExitNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,12 +27,16 @@ class ComputerController extends Controller
         'manual_review',
     ];
 
+    public function __construct(
+        private readonly ComputerExitNotificationService $notificationService,
+    ) {}
+
     public function index(Request $request): JsonResponse
     {
         $query = Computer::query()
+            ->where('owner_type', 'student')
             ->with([
                 'student:id,student_number,full_name,email,department,photo_path,is_temporary',
-                'staffMember:id,staff_number,full_name,email,department,photo_path,is_temporary',
                 'registeredByUser:id,name,username',
                 'latestValidMovement.checkpoint:id,code,name',
             ])
@@ -49,10 +53,6 @@ class ComputerController extends Controller
                     ->orWhereHas('student', function ($sq) use ($search): void {
                         $sq->where('student_number', 'like', "%{$search}%")
                             ->orWhere('full_name', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('staffMember', function ($mq) use ($search): void {
-                        $mq->where('staff_number', 'like', "%{$search}%")
-                            ->orWhere('full_name', 'like', "%{$search}%");
                     });
             });
         }
@@ -61,14 +61,17 @@ class ComputerController extends Controller
             $query->where('status', $status);
         }
 
-        if ($ownerType = trim((string) $request->query('owner_type', ''))) {
-            $query->where('owner_type', $ownerType);
-        }
-
-        $computers = $query->limit(100)->get()->map(fn (Computer $computer) => $this->formatComputer($computer));
+        $perPage = min(max((int) $request->query('per_page', 10), 1), 100);
+        $paginated = $query->paginate($perPage);
 
         return response()->json([
-            'computers' => $computers,
+            'computers' => collect($paginated->items())->map(fn (Computer $computer) => $this->formatComputer($computer))->values(),
+            'meta' => [
+                'current_page' => $paginated->currentPage(),
+                'last_page' => $paginated->lastPage(),
+                'per_page' => $paginated->perPage(),
+                'total' => $paginated->total(),
+            ],
             'allowed_types' => self::ALLOWED_TYPES,
         ]);
     }
@@ -80,9 +83,8 @@ class ComputerController extends Controller
             'brand' => ['required', 'string', 'max:120'],
             'model' => ['required', 'string', 'max:120'],
             'computer_type' => ['sometimes', 'string', Rule::in(self::ALLOWED_TYPES)],
-            'owner_type' => ['required', Rule::in(['student', 'staff'])],
-            'student_id' => ['nullable', 'integer', 'exists:students,id'],
-            'staff_member_id' => ['nullable', 'integer', 'exists:staff_members,id'],
+            'owner_type' => ['sometimes', Rule::in(['student'])],
+            'student_id' => ['required', 'integer', 'exists:students,id'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
@@ -94,28 +96,12 @@ class ComputerController extends Controller
             ], 422);
         }
 
-        if ($validated['owner_type'] === 'student') {
-            if (empty($validated['student_id'])) {
-                return response()->json([
-                    'message' => 'Please select a student owner.',
-                    'errors' => ['student_id' => ['Student owner selection is required.']],
-                ], 422);
-            }
-            $owner = Student::findOrFail($validated['student_id']);
-        } else {
-            if (empty($validated['staff_member_id'])) {
-                return response()->json([
-                    'message' => 'Please select a staff owner.',
-                    'errors' => ['staff_member_id' => ['Staff owner selection is required.']],
-                ], 422);
-            }
-            $owner = StaffMember::findOrFail($validated['staff_member_id']);
-        }
+        $owner = Student::findOrFail($validated['student_id']);
 
         if (! $owner->email || trim((string) $owner->email) === '') {
             return response()->json([
-                'message' => 'Owner email is required before registering a personal computer. Update the owner profile first.',
-                'errors' => ['owner_type' => ['An owner email address is required for computer registration.']],
+                'message' => 'Student email is required before registering a personal computer. Update the student record first.',
+                'errors' => ['student_id' => ['A student email address is required for computer registration.']],
             ], 422);
         }
 
@@ -129,13 +115,13 @@ class ComputerController extends Controller
         $maxPerOwner = (int) SystemSetting::where('key', 'max_computers_per_owner')->value('value');
         if ($maxPerOwner > 0) {
             $activeOwnedCount = Computer::where('status', 'active')
-                ->where($validated['owner_type'] === 'student' ? 'student_id' : 'staff_member_id', $owner->id)
+                ->where('student_id', $owner->id)
                 ->count();
 
             if ($activeOwnedCount >= $maxPerOwner) {
                 return response()->json([
-                    'message' => "This owner already has the maximum of {$maxPerOwner} active registered computer(s).",
-                    'errors' => ['owner_type' => ["Maximum active computers per owner ({$maxPerOwner}) reached."]],
+                    'message' => "This student already has the maximum of {$maxPerOwner} active registered computer(s).",
+                    'errors' => ['student_id' => ["Maximum active computers per student ({$maxPerOwner}) reached."]],
                 ], 422);
             }
         }
@@ -149,9 +135,9 @@ class ComputerController extends Controller
                 'brand' => trim($validated['brand']),
                 'model' => trim($validated['model']),
                 'computer_type' => $validated['computer_type'] ?? 'laptop',
-                'owner_type' => $validated['owner_type'],
-                'student_id' => $validated['owner_type'] === 'student' ? $owner->id : null,
-                'staff_member_id' => $validated['owner_type'] === 'staff' ? $owner->id : null,
+                'owner_type' => 'student',
+                'student_id' => $owner->id,
+                'staff_member_id' => null,
                 'registered_by' => $actorId,
                 'registered_at' => now(),
                 'status' => 'active',
@@ -321,9 +307,9 @@ class ComputerController extends Controller
         $normalized = strtoupper($rawQuery);
 
         $activeComputer = Computer::query()
+            ->where('owner_type', 'student')
             ->with([
                 'student:id,student_number,full_name,email,department,photo_path,is_temporary',
-                'staffMember:id,staff_number,full_name,email,department,photo_path,is_temporary',
                 'registeredByUser:id,name,username',
                 'latestValidMovement.checkpoint:id,code,name',
             ])
@@ -336,6 +322,7 @@ class ComputerController extends Controller
 
         if (! $activeComputer) {
             $inactiveExists = Computer::query()
+                ->where('owner_type', 'student')
                 ->where('status', 'inactive')
                 ->where(function ($q) use ($normalized): void {
                     $q->where('serial_number', $normalized)
@@ -392,6 +379,12 @@ class ComputerController extends Controller
         }
 
         $computer = isset($validated['computer_id']) ? Computer::find($validated['computer_id']) : null;
+        if ($computer && $computer->owner_type !== 'student') {
+            return response()->json([
+                'message' => 'Only student computers can be verified in WolloGate.',
+                'errors' => ['computer_id' => ['Staff computers are not tracked in WolloGate.']],
+            ], 422);
+        }
         if ($validated['verification_result'] === 'verified' && (! $computer || $computer->status !== 'active')) {
             return response()->json([
                 'message' => 'Only an active registered computer can be recorded as verified.',
@@ -445,11 +438,27 @@ class ComputerController extends Controller
             'officer:id,name,username',
         ]);
 
+        $notificationLog = null;
+        if ($computer && $isValidMovement && $movement->movement_type === 'exit') {
+            $notificationLog = $this->notificationService->queueExitNotification(
+                $movement,
+                $computer,
+                $request->user(),
+            );
+        }
+
         return response()->json([
             'message' => $isValidMovement
-                ? 'Computer '.($movement->movement_type === 'exit' ? 'exit' : 'return').' verified and recorded.'
+                ? ($movement->movement_type === 'exit'
+                    ? 'Computer exit verified and recorded. Owner notification processed.'
+                    : 'Computer return verified and recorded.')
                 : 'Computer verification warning logged.',
             'movement' => $this->formatMovement($movement),
+            'notification' => $notificationLog ? [
+                'id' => $notificationLog->id,
+                'status' => $notificationLog->status,
+                'recipient_email' => $notificationLog->recipient_email,
+            ] : null,
         ], 201);
     }
 

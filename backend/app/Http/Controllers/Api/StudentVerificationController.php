@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Checkpoint;
 use App\Models\Student;
 use App\Models\StudentVerification;
-use App\Models\SystemSetting;
 use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -244,7 +243,7 @@ class StudentVerificationController extends Controller
         }
 
         return Storage::disk('local')->response($student->photo_path, null, [
-            'Cache-Control' => 'private, no-store, max-age=0',
+            'Cache-Control' => 'private, max-age=300',
         ]);
     }
 
@@ -263,17 +262,7 @@ class StudentVerificationController extends Controller
 
     private function extractStudentNumber(string $rawValue): string
     {
-        $pattern = trim((string) SystemSetting::where('key', 'barcode_id_pattern')->value('value'));
-
-        if ($pattern !== '') {
-            $delimited = str_starts_with($pattern, '/') ? $pattern : '/'.$pattern.'/';
-            $matches = [];
-            if (@preg_match($delimited, $rawValue, $matches) === 1) {
-                return trim((string) ($matches[1] ?? $matches[0]));
-            }
-        }
-
-        return $rawValue;
+        return trim($rawValue);
     }
 
     private function formatVerification(StudentVerification $verification): array

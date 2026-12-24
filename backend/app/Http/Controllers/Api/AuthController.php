@@ -11,7 +11,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rules\Password;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AuthController extends Controller
 {
@@ -142,6 +144,111 @@ class AuthController extends Controller
         ]);
     }
 
+    public function updateProfile(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:50'],
+        ]);
+
+        $user = $request->user();
+        $oldValues = [
+            'name' => $user->name,
+            'phone' => $user->phone,
+        ];
+
+        $user->forceFill([
+            'name' => trim($validated['name']),
+            'phone' => isset($validated['phone']) ? trim((string) $validated['phone']) ?: null : null,
+        ])->save();
+
+        AuditLogger::log(
+            action: 'profile.updated',
+            request: $request,
+            userId: $user->id,
+            auditable: $user,
+            oldValues: $oldValues,
+            newValues: [
+                'name' => $user->name,
+                'phone' => $user->phone,
+            ],
+        );
+
+        return response()->json([
+            'message' => 'Profile updated successfully.',
+            'user' => $this->formatUser($user->fresh('role.permissions')),
+        ]);
+    }
+
+    public function uploadProfilePhoto(Request $request): JsonResponse
+    {
+        $request->validate([
+            'photo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+        ]);
+
+        $user = $request->user();
+        $previousPath = $user->photo_path;
+        $storedPath = Storage::disk('local')->putFile('photos/users', $request->file('photo'));
+
+        $user->forceFill([
+            'photo_path' => $storedPath,
+        ])->save();
+
+        if ($previousPath && $previousPath !== $storedPath && Storage::disk('local')->exists($previousPath)) {
+            Storage::disk('local')->delete($previousPath);
+        }
+
+        AuditLogger::log(
+            action: 'profile.photo_updated',
+            request: $request,
+            userId: $user->id,
+            auditable: $user,
+        );
+
+        return response()->json([
+            'message' => 'Profile photo updated successfully.',
+            'user' => $this->formatUser($user->fresh('role.permissions')),
+        ]);
+    }
+
+    public function deleteProfilePhoto(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $previousPath = $user->photo_path;
+
+        if ($previousPath && Storage::disk('local')->exists($previousPath)) {
+            Storage::disk('local')->delete($previousPath);
+        }
+
+        $user->forceFill([
+            'photo_path' => null,
+        ])->save();
+
+        AuditLogger::log(
+            action: 'profile.photo_removed',
+            request: $request,
+            userId: $user->id,
+            auditable: $user,
+        );
+
+        return response()->json([
+            'message' => 'Profile photo removed.',
+            'user' => $this->formatUser($user->fresh('role.permissions')),
+        ]);
+    }
+
+    public function showProfilePhoto(Request $request): StreamedResponse|JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->photo_path || ! Storage::disk('local')->exists($user->photo_path)) {
+            return response()->json(['message' => 'Photo not available.'], 404);
+        }
+
+        return Storage::disk('local')->response($user->photo_path, null, [
+            'Cache-Control' => 'private, max-age=300',
+        ]);
+    }
+
     public function changePassword(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -172,6 +279,8 @@ class AuthController extends Controller
     private function formatUser(User $user): array
     {
         $user->loadMissing('role.permissions');
+        $hasPhoto = (bool) ($user->photo_path && Storage::disk('local')->exists($user->photo_path));
+        $version = $user->updated_at?->timestamp ?? 0;
 
         return [
             'id' => $user->id,
@@ -180,6 +289,8 @@ class AuthController extends Controller
             'employee_code' => $user->employee_code,
             'email' => $user->email,
             'phone' => $user->phone,
+            'has_photo' => $hasPhoto,
+            'photo_url' => $hasPhoto ? "/api/profile/photo?v={$version}" : null,
             'is_active' => $user->is_active,
             'last_login_at' => $user->last_login_at?->toIso8601String(),
             'role' => $user->role ? [

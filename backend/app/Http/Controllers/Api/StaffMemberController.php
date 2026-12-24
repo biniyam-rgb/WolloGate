@@ -216,7 +216,7 @@ class StaffMemberController extends Controller
         }
 
         return Storage::disk('local')->response($staffMember->photo_path, null, [
-            'Cache-Control' => 'private, no-store, max-age=0',
+            'Cache-Control' => 'private, max-age=300',
         ]);
     }
 
