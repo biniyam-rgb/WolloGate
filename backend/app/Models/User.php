@@ -17,6 +17,7 @@ use Illuminate\Notifications\Notifiable;
     'employee_code',
     'email',
     'phone',
+    'photo_path',
     'password',
     'is_active',
     'last_login_at',

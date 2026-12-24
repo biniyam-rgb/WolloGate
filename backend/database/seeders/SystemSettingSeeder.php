@@ -21,11 +21,18 @@ class SystemSettingSeeder extends Seeder
                 'description' => 'Consistent campus timezone used across verifications, movements, and reports.',
             ],
             [
+                'key' => 'calendar_mode',
+                'value' => 'gregorian',
+                'value_type' => 'string',
+                'group' => 'general',
+                'description' => 'Date and clock display format used across WolloGate: Gregorian, Ethiopian (calendar + local time), or Both.',
+            ],
+            [
                 'key' => 'max_computers_per_owner',
                 'value' => null,
                 'value_type' => 'integer',
                 'group' => 'computers',
-                'description' => 'Optional maximum active registered computers per student or staff owner (FR-049).',
+                'description' => 'Optional maximum active registered computers per student (blank for unlimited).',
             ],
             [
                 'key' => 'it_officer_can_update_any_computer',
@@ -40,13 +47,6 @@ class SystemSettingSeeder extends Seeder
                 'value_type' => 'boolean',
                 'group' => 'notifications',
                 'description' => 'Controls whether informational exit emails are queued after recorded computer exits.',
-            ],
-            [
-                'key' => 'barcode_id_pattern',
-                'value' => null,
-                'value_type' => 'string',
-                'group' => 'verification',
-                'description' => 'University-confirmed regex/prefix rule for extracting student IDs from scanned barcodes.',
             ],
         ];
 
