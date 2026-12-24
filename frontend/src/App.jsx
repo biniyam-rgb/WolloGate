@@ -1,13 +1,15 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute';
 import { AuthProvider } from './context/AuthProvider';
+import AuditLogsPage from './pages/AuditLogsPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import CheckpointManagementPage from './pages/CheckpointManagementPage';
 import CheckpointTerminalPage from './pages/CheckpointTerminalPage';
 import ComputersPage from './pages/ComputersPage';
 import DashboardPage from './pages/DashboardPage';
 import LoginPage from './pages/LoginPage';
-import ReconciliationPage from './pages/ReconciliationPage';
+import ReportsPage from './pages/ReportsPage';
+import SettingsPage from './pages/SettingsPage';
 import StaffManagementPage from './pages/StaffManagementPage';
 import StudentImportPage from './pages/StudentImportPage';
 import StudentsPage from './pages/StudentsPage';
@@ -52,20 +54,9 @@ function App() {
             element={
               <ProtectedRoute
                 permission={['students.view', 'students.manage']}
-                title="Students & staff owners"
+                title="Students"
               >
                 <StudentsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/reconciliation"
-            element={
-              <ProtectedRoute
-                permission="students.manage"
-                title="Record reconciliation"
-              >
-                <ReconciliationPage />
               </ProtectedRoute>
             }
           />
@@ -92,9 +83,47 @@ function App() {
             }
           />
           <Route
+            path="/reports"
+            element={
+              <ProtectedRoute
+                permission={['reports.view_all', 'reports.view_registration']}
+                title="Reports & verification history"
+              >
+                <ReportsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/audit-logs"
+            element={
+              <ProtectedRoute
+                permission={['audit_logs.view_all', 'audit_logs.view_own']}
+                title="Audit logs"
+              >
+                <AuditLogsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <ProtectedRoute permission="settings.manage" title="System settings">
+                <SettingsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute title="My profile">
+                <ChangePasswordPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/account/password"
             element={
-              <ProtectedRoute title="Account security">
+              <ProtectedRoute title="My profile">
                 <ChangePasswordPage />
               </ProtectedRoute>
             }
