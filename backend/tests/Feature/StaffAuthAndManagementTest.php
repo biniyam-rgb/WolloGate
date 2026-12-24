@@ -6,8 +6,10 @@ use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class StaffAuthAndManagementTest extends TestCase
@@ -192,5 +194,77 @@ class StaffAuthAndManagementTest extends TestCase
         ])->assertOk();
 
         $this->assertTrue(Hash::check('ResetPass999!', $staffUser->fresh()->password));
+    }
+
+    public function test_admin_and_it_officer_can_manage_their_own_profile_and_protected_photo(): void
+    {
+        Storage::fake('local');
+        $this->seed(RolePermissionSeeder::class);
+
+        $adminRole = Role::where('slug', 'admin')->firstOrFail();
+        $itRole = Role::where('slug', 'it_officer')->firstOrFail();
+        $securityRole = Role::where('slug', 'security_officer')->firstOrFail();
+
+        $itOfficer = User::factory()->create([
+            'role_id' => $itRole->id,
+            'name' => 'Initial IT Officer',
+            'email' => 'it.profile@wollo.edu.et',
+            'phone' => '0911000001',
+        ]);
+
+        // Unauthenticated requests cannot access profile routes.
+        $this->getJson('/api/profile/photo')->assertUnauthorized();
+        $this->putJson('/api/profile', ['name' => 'Nope'])->assertUnauthorized();
+
+        // Security officer cannot use interactive staff profile routes.
+        $security = User::factory()->create(['role_id' => $securityRole->id]);
+        $this->actingAs($security)->withHeaders($this->spaHeaders);
+        $this->putJson('/api/profile', ['name' => 'Blocked'])->assertForbidden();
+
+        // IT Officer can update own name and phone, but cannot change role_id or email via /api/profile.
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($itOfficer)->withHeaders($this->spaHeaders);
+        $this->putJson('/api/profile', [
+            'name' => 'Dawit IT Officer',
+            'phone' => '+251911223344',
+            'role_id' => $adminRole->id,
+            'email' => 'hacked@wollo.edu.et',
+        ])
+            ->assertOk()
+            ->assertJsonPath('user.name', 'Dawit IT Officer')
+            ->assertJsonPath('user.phone', '+251911223344')
+            ->assertJsonPath('user.email', 'it.profile@wollo.edu.et')
+            ->assertJsonPath('user.role.slug', 'it_officer');
+
+        // Upload protected profile photo.
+        $pngBytes = base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        );
+        $photo = UploadedFile::fake()->createWithContent('avatar.png', $pngBytes);
+
+        $upload = $this->post('/api/profile/photo', ['photo' => $photo])
+            ->assertOk()
+            ->assertJsonPath('user.has_photo', true);
+
+        $this->assertStringStartsWith('/api/profile/photo?v=', (string) $upload->json('user.photo_url'));
+        $savedPath = $itOfficer->fresh()->photo_path;
+        $this->assertNotNull($savedPath);
+        Storage::disk('local')->assertExists($savedPath);
+
+        // Streamed photo uses private browser caching (not public, not no-store).
+        $photoResponse = $this->get('/api/profile/photo')->assertOk();
+        $cacheControl = (string) $photoResponse->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $cacheControl);
+        $this->assertStringContainsString('max-age=300', $cacheControl);
+
+        // Remove profile photo cleans up file and resets has_photo.
+        $this->deleteJson('/api/profile/photo')
+            ->assertOk()
+            ->assertJsonPath('user.has_photo', false)
+            ->assertJsonPath('user.photo_url', null);
+
+        $this->assertNull($itOfficer->fresh()->photo_path);
+        Storage::disk('local')->assertMissing($savedPath);
+        $this->getJson('/api/profile/photo')->assertNotFound();
     }
 }

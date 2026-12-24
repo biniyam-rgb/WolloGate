@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\AcademicStatus;
 use App\Models\Checkpoint;
 use App\Models\Student;
-use App\Models\SystemSetting;
 use Database\Seeders\AcademicStatusSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SystemSettingSeeder;
@@ -72,14 +71,10 @@ class StudentEntryVerificationTest extends TestCase
             'data_source' => 'excel_import',
         ]);
 
-        SystemSetting::where('key', 'barcode_id_pattern')->update([
-            'value' => '/^WU-ID:([A-Z0-9\/-]+)$/i',
-        ]);
-
-        // 1. Barcode scan extracts ID, finds student, indicates eligible + photo URL.
+        // 1. Barcode scan matches student ID directly, indicates eligible + photo URL.
         $lookupBarcode = $this->postJson('/api/checkpoint/student-verifications/lookup', [
             'checkpoint_id' => $mainGate->id,
-            'query' => 'WU-ID:WU/1001/15',
+            'query' => 'WU/1001/15',
             'method' => 'barcode',
         ])
             ->assertOk()

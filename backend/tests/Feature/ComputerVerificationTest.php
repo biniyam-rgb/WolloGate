@@ -2,16 +2,23 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendComputerExitNotification;
+use App\Mail\ComputerExitAlertMail;
 use App\Models\AcademicStatus;
 use App\Models\Checkpoint;
+use App\Models\Computer;
+use App\Models\NotificationLog;
 use App\Models\Role;
 use App\Models\Student;
+use App\Models\SystemSetting;
 use App\Models\User;
 use Database\Seeders\AcademicStatusSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SystemSettingSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -169,6 +176,161 @@ class ComputerVerificationTest extends TestCase
             ->assertJsonCount(2, 'movements');
     }
 
+    public function test_valid_computer_exit_queues_and_sends_owner_email_without_blocking_failures(): void
+    {
+        $this->seed([
+            RolePermissionSeeder::class,
+            AcademicStatusSeeder::class,
+            SystemSettingSeeder::class,
+        ]);
+
+        $itRole = Role::where('slug', 'it_officer')->firstOrFail();
+        $itOfficer = User::factory()->create(['role_id' => $itRole->id]);
+        $checkpoint = Checkpoint::create([
+            'code' => 'MAIN-GATE',
+            'name' => 'Main Gate',
+            'type' => 'main_gate',
+            'is_active' => true,
+        ]);
+        $activeStatus = AcademicStatus::where('code', 'active')->firstOrFail();
+
+        $student = Student::create([
+            'student_number' => 'WU/1001/15',
+            'full_name' => 'Abebe Kebede',
+            'email' => 'abebe@wollo.edu.et',
+            'academic_status_id' => $activeStatus->id,
+            'academic_status' => 'active',
+        ]);
+
+        $this->actingAs($itOfficer)->withHeaders($this->spaHeaders);
+
+        $computerId = $this->postJson('/api/computers', [
+            'owner_type' => 'student',
+            'student_id' => $student->id,
+            'serial_number' => 'SN-EXIT-MAIL-01',
+            'brand' => 'Lenovo',
+            'model' => 'ThinkPad T14',
+        ])->assertCreated()->json('computer.id');
+
+        // 1. Valid exit dispatches SendComputerExitNotification job cleanly.
+        Queue::fake();
+        $this->postJson('/api/computer-verifications/record', [
+            'checkpoint_id' => $checkpoint->id,
+            'scanned_serial' => 'SN-EXIT-MAIL-01',
+            'computer_id' => $computerId,
+            'movement_type' => 'exit',
+            'verification_result' => 'verified',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('notification.status', 'pending')
+            ->assertJsonPath('notification.recipient_email', 'abebe@wollo.edu.et');
+
+        Queue::assertPushed(SendComputerExitNotification::class);
+
+        // Execute queued job against Mail::fake() and assert ComputerExitAlertMail is sent.
+        Mail::fake();
+        $log = NotificationLog::firstOrFail();
+        (new SendComputerExitNotification($log->id))->handle();
+
+        Mail::assertSent(ComputerExitAlertMail::class, function (ComputerExitAlertMail $mail) {
+            return $mail->hasTo('abebe@wollo.edu.et');
+        });
+        $this->assertSame('sent', $log->fresh()->status);
+
+        // 2. Computer RETURN must NOT send an exit email notification.
+        $this->postJson('/api/computer-verifications/record', [
+            'checkpoint_id' => $checkpoint->id,
+            'scanned_serial' => 'SN-EXIT-MAIL-01',
+            'computer_id' => $computerId,
+            'movement_type' => 'return',
+            'verification_result' => 'verified',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('notification', null);
+
+        $this->assertDatabaseCount('notifications', 1);
+
+        // 3. Disabling setting logs 'skipped' without blocking movement or sending email.
+        SystemSetting::where('key', 'email_notifications_enabled')->update(['value' => '0']);
+        $this->postJson('/api/computer-verifications/record', [
+            'checkpoint_id' => $checkpoint->id,
+            'scanned_serial' => 'SN-EXIT-MAIL-01',
+            'computer_id' => $computerId,
+            'movement_type' => 'exit',
+            'verification_result' => 'verified',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('notification.status', 'skipped');
+    }
+
+    public function test_mail_failure_does_not_block_computer_exit_and_can_be_retried(): void
+    {
+        $this->seed([
+            RolePermissionSeeder::class,
+            AcademicStatusSeeder::class,
+            SystemSettingSeeder::class,
+        ]);
+
+        $itRole = Role::where('slug', 'it_officer')->firstOrFail();
+        $itOfficer = User::factory()->create(['role_id' => $itRole->id]);
+        $checkpoint = Checkpoint::create([
+            'code' => 'MAIN-GATE',
+            'name' => 'Main Gate',
+            'type' => 'main_gate',
+            'is_active' => true,
+        ]);
+        $activeStatus = AcademicStatus::where('code', 'active')->firstOrFail();
+
+        $student = Student::create([
+            'student_number' => 'WU/1003/15',
+            'full_name' => 'Dawit Mekonnen',
+            'email' => 'dawit@wollo.edu.et',
+            'academic_status_id' => $activeStatus->id,
+            'academic_status' => 'active',
+        ]);
+
+        $this->actingAs($itOfficer)->withHeaders($this->spaHeaders);
+
+        $computerId = $this->postJson('/api/computers', [
+            'owner_type' => 'student',
+            'student_id' => $student->id,
+            'serial_number' => 'SN-FAIL-MAIL-01',
+            'brand' => 'HP',
+            'model' => 'EliteBook',
+        ])->assertCreated()->json('computer.id');
+
+        Mail::extend('failing', function (): never {
+            throw new \RuntimeException('SMTP connection refused');
+        });
+        config(['mail.default' => 'failing']);
+
+        $failedRes = $this->postJson('/api/computer-verifications/record', [
+            'checkpoint_id' => $checkpoint->id,
+            'scanned_serial' => 'SN-FAIL-MAIL-01',
+            'computer_id' => $computerId,
+            'movement_type' => 'exit',
+            'verification_result' => 'verified',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('movement.is_valid_movement', true)
+            ->assertJsonPath('notification.status', 'failed');
+
+        $failedNotifId = $failedRes->json('notification.id');
+        $this->getJson('/api/notifications?status=failed')
+            ->assertOk()
+            ->assertJsonCount(1, 'notifications');
+
+        config(['mail.default' => 'array']);
+        Mail::fake();
+        $this->postJson("/api/notifications/{$failedNotifId}/retry")
+            ->assertOk()
+            ->assertJsonPath('notification.status', 'sent');
+
+        Mail::assertSent(ComputerExitAlertMail::class, function (ComputerExitAlertMail $mail) {
+            return $mail->hasTo('dawit@wollo.edu.et');
+        });
+    }
+
     public function test_unauthenticated_users_cannot_access_it_computer_verification_routes(): void
     {
         $this->getJson('/api/computers')->assertUnauthorized();
@@ -181,5 +343,57 @@ class ComputerVerificationTest extends TestCase
             'movement_type' => 'exit',
             'verification_result' => 'not_registered',
         ])->assertUnauthorized();
+    }
+
+    public function test_computers_and_students_lists_are_paginated(): void
+    {
+        $this->seed([RolePermissionSeeder::class, AcademicStatusSeeder::class]);
+        $itRole = Role::where('slug', 'it_officer')->firstOrFail();
+        $itOfficer = User::factory()->create(['role_id' => $itRole->id]);
+
+        $student = Student::create([
+            'student_number' => 'WU/PAG/001',
+            'full_name' => 'Pagination Student',
+            'email' => 'pag@wollo.edu.et',
+            'academic_status' => 'active',
+            'is_temporary' => false,
+            'data_source' => 'excel_import',
+        ]);
+
+        for ($i = 1; $i <= 3; $i++) {
+            Computer::create([
+                'registration_code' => sprintf('WG-PC-PAG-%02d', $i),
+                'serial_number' => sprintf('SN-PAG-%02d', $i),
+                'brand' => 'Lenovo',
+                'model' => 'ThinkPad',
+                'computer_type' => 'laptop',
+                'owner_type' => 'student',
+                'student_id' => $student->id,
+                'registered_by' => $itOfficer->id,
+                'registered_at' => now(),
+                'status' => 'active',
+            ]);
+        }
+
+        $this->actingAs($itOfficer)->withHeaders($this->spaHeaders);
+
+        $this->getJson('/api/computers?per_page=2&page=1')
+            ->assertOk()
+            ->assertJsonCount(2, 'computers')
+            ->assertJsonPath('meta.current_page', 1)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.per_page', 2)
+            ->assertJsonPath('meta.total', 3);
+
+        $this->getJson('/api/computers?per_page=2&page=2')
+            ->assertOk()
+            ->assertJsonCount(1, 'computers')
+            ->assertJsonPath('meta.current_page', 2);
+
+        $this->getJson('/api/students?per_page=1&page=1')
+            ->assertOk()
+            ->assertJsonCount(1, 'students')
+            ->assertJsonPath('meta.per_page', 1)
+            ->assertJsonPath('meta.total', 1);
     }
 }
