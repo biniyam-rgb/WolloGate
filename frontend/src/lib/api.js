@@ -89,3 +89,60 @@ export async function apiRequest(path, options = {}) {
 
   return data;
 }
+
+export async function uploadFormDataWithProgress(path, formData, onProgress) {
+  let csrfToken = getCookie('XSRF-TOKEN');
+  if (!csrfToken) {
+    csrfToken = await ensureCsrfCookie();
+  }
+
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE_URL}${normalizedPath}`, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Accept', 'application/json');
+    if (csrfToken) {
+      xhr.setRequestHeader('X-XSRF-TOKEN', csrfToken);
+    }
+
+    if (typeof onProgress === 'function') {
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable) return;
+        const percent = event.total > 0 ? Math.round((event.loaded / event.total) * 100) : 0;
+        onProgress({ loaded: event.loaded, total: event.total, percent });
+      };
+    }
+
+    xhr.onload = () => {
+      let data = null;
+      const contentType = xhr.getResponseHeader('content-type') || '';
+      if (contentType.includes('application/json') && xhr.responseText) {
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch {
+          data = null;
+        }
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data);
+        return;
+      }
+
+      const error = new Error(data?.message || `HTTP Error: ${xhr.status}`);
+      error.status = xhr.status;
+      error.data = data;
+      reject(error);
+    };
+
+    xhr.onerror = () => {
+      const error = new Error('Network unavailable. Check connection to WolloGate server.');
+      error.isNetworkError = true;
+      reject(error);
+    };
+
+    xhr.send(formData);
+  });
+}
