@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { TableSkeletonRows } from '../components/LoadingUI';
+import RowActionsMenu from '../components/RowActionsMenu';
 import { apiRequest } from '../lib/api';
 
 const CHECKPOINT_TYPE_LABELS = {
@@ -375,7 +377,7 @@ export default function CheckpointManagementPage() {
         </form>
 
         {loading ? (
-          <div className="p-6 text-sm text-slate-500">Loading checkpoints...</div>
+          <TableSkeletonRows rows={4} columns={4} />
         ) : checkpoints.length === 0 ? (
           <div className="p-6 text-sm text-slate-500">
             No checkpoints found. Add your first campus gate above (for example, Main Gate, North Gate, or South Gate).
@@ -417,23 +419,22 @@ export default function CheckpointManagementPage() {
                         {cp.is_active ? 'Active' : 'Deactivated'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right space-x-3 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => startEditCheckpoint(cp)}
-                        className="text-xs font-medium text-[#0f2942] hover:underline cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCheckpoint(cp)}
-                        className={`text-xs font-medium hover:underline cursor-pointer ${
-                          cp.is_active ? 'text-rose-700' : 'text-emerald-700'
-                        }`}
-                      >
-                        {cp.is_active ? 'Deactivate' : 'Reactivate'}
-                      </button>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <RowActionsMenu
+                        label={`Actions for ${cp.name}`}
+                        actions={[
+                          {
+                            label: 'Edit',
+                            tone: 'primary',
+                            onClick: () => startEditCheckpoint(cp),
+                          },
+                          {
+                            label: cp.is_active ? 'Deactivate' : 'Reactivate',
+                            tone: cp.is_active ? 'danger' : 'success',
+                            onClick: () => handleToggleCheckpoint(cp),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import EntryVerificationPanel from '../components/EntryVerificationPanel';
+import { BrandSplashLoader } from '../components/LoadingUI';
+import ThemeToggle from '../components/ThemeToggle';
 import {
   checkpointRequest,
   clearSelectedCheckpointId,
@@ -142,31 +144,30 @@ export default function CheckpointTerminalPage() {
   );
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0f2942] text-slate-100 text-sm">
-        Loading active campus checkpoints...
-      </div>
-    );
+    return <BrandSplashLoader dark label="Loading active campus checkpoints…" />;
   }
 
   if (!selectedCheckpoint) {
     return (
       <div className="min-h-screen w-full bg-[#0f2942] flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-2xl rounded-2xl bg-white p-8 sm:p-10 shadow-lg space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-slate-200 pb-5">
-            <img
-              src="/wollo-university-logo.png"
-              alt="Wollo University Seal"
-              className="h-16 w-16 rounded-full object-cover shadow-xs shrink-0"
-            />
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900">
-                Select Campus Checkpoint
-              </h1>
-              <p className="mt-1 text-sm text-slate-600">
-                Choose the checkpoint where you are working before scanning student IDs. Security Officers do not need individual login accounts.
-              </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+              <img
+                src="/wollo-university-logo.png"
+                alt="Wollo University Seal"
+                className="h-16 w-16 rounded-full object-cover shadow-xs shrink-0"
+              />
+              <div>
+                <h1 className="text-2xl font-bold text-slate-900">
+                  Select Campus Checkpoint
+                </h1>
+                <p className="mt-1 text-sm text-slate-600">
+                  Choose the checkpoint where you are working before scanning student IDs. Security Officers do not need individual login accounts.
+                </p>
+              </div>
             </div>
+            <ThemeToggle className="self-start sm:self-center shrink-0" />
           </div>
 
           {offlineNotice && (
@@ -232,7 +233,7 @@ export default function CheckpointTerminalPage() {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#f4f6f9] text-slate-900">
-      <aside className="w-full md:w-64 md:min-h-screen bg-[#0f2942] text-white flex flex-col justify-between shrink-0">
+      <aside className="w-full md:w-64 md:sticky md:top-0 md:h-screen md:overflow-y-auto bg-[#0f2942] text-white flex flex-col justify-between shrink-0">
         <div>
           <div className="px-5 py-5 border-b border-white/10 flex items-center gap-3">
             <img
@@ -273,6 +274,7 @@ export default function CheckpointTerminalPage() {
         <header className="bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-xl font-bold text-slate-900">Student entry verification</h1>
           <div className="flex flex-wrap items-center gap-2">
+            <ThemeToggle />
             {offlineNotice ? (
               <span className="rounded-full bg-rose-100 border border-rose-200 px-3 py-1 text-xs font-semibold text-rose-800">
                 Offline

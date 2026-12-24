@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { TableSkeletonRows } from '../components/LoadingUI';
+import PasswordInput from '../components/PasswordInput';
+import RowActionsMenu from '../components/RowActionsMenu';
 import { useAuth } from '../context/authContext';
 import { apiRequest } from '../lib/api';
 
@@ -213,81 +216,145 @@ export default function StaffManagementPage() {
       {showCreate && (
         <form
           onSubmit={handleCreateSubmit}
+          autoComplete="off"
           className="rounded-xl bg-white p-6 border border-slate-200 shadow-sm space-y-4"
         >
           <h3 className="text-base font-semibold text-slate-900">New Staff Account</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <input
-              type="text"
-              required
-              placeholder="Full Name"
-              value={createForm.name}
-              onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Username (e.g. it_abebe)"
-              value={createForm.username}
-              onChange={(e) => setCreateForm({ ...createForm, username: e.target.value })}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <input
-              type="email"
-              required
-              placeholder="Email Address"
-              value={createForm.email}
-              onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <select
-              required
-              value={createForm.role_id}
-              onChange={(e) => setCreateForm({ ...createForm, role_id: e.target.value })}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="">Select Role</option>
-              {roles.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              placeholder="Employee Code (optional)"
-              value={createForm.employee_code}
-              onChange={(e) => setCreateForm({ ...createForm, employee_code: e.target.value })}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <input
-              type="text"
-              placeholder="Phone (optional)"
-              value={createForm.phone}
-              onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value })}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <input
-              type="password"
-              required
-              minLength={8}
-              placeholder="Password (min 8 chars)"
-              value={createForm.password}
-              onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <input
-              type="password"
-              required
-              minLength={8}
-              placeholder="Confirm Password"
-              value={createForm.password_confirmation}
-              onChange={(e) =>
-                setCreateForm({ ...createForm, password_confirmation: e.target.value })
-              }
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
+            <div>
+              <label htmlFor="staff-create-name" className="block text-xs font-semibold text-slate-600 mb-1">
+                Full Name <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="staff-create-name"
+                type="text"
+                required
+                autoComplete="off"
+                placeholder="e.g. Biniyam Gebrie"
+                value={createForm.name}
+                onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-create-username" className="block text-xs font-semibold text-slate-600 mb-1">
+                Username <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="staff-create-username"
+                type="text"
+                required
+                autoComplete="off"
+                placeholder="e.g. it_biniyam"
+                value={createForm.username}
+                onChange={(e) => setCreateForm({ ...createForm, username: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Letters, numbers, dashes (-), and underscores (_) only — no @ or spaces.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="staff-create-email" className="block text-xs font-semibold text-slate-600 mb-1">
+                Email Address <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="staff-create-email"
+                type="email"
+                required
+                autoComplete="off"
+                placeholder="e.g. biniyam@wollogate.edu.et"
+                value={createForm.email}
+                onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-create-role" className="block text-xs font-semibold text-slate-600 mb-1">
+                Role <span className="text-rose-600">*</span>
+              </label>
+              <select
+                id="staff-create-role"
+                required
+                value={createForm.role_id}
+                onChange={(e) => setCreateForm({ ...createForm, role_id: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                <option value="">Select Role</option>
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="staff-create-code" className="block text-xs font-semibold text-slate-600 mb-1">
+                Employee Code (optional)
+              </label>
+              <input
+                id="staff-create-code"
+                type="text"
+                autoComplete="off"
+                placeholder="e.g. EMP-014"
+                value={createForm.employee_code}
+                onChange={(e) => setCreateForm({ ...createForm, employee_code: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-create-phone" className="block text-xs font-semibold text-slate-600 mb-1">
+                Phone (optional)
+              </label>
+              <input
+                id="staff-create-phone"
+                type="text"
+                autoComplete="off"
+                placeholder="e.g. 0911000000"
+                value={createForm.phone}
+                onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-create-password" className="block text-xs font-semibold text-slate-600 mb-1">
+                Password <span className="text-rose-600">*</span>
+              </label>
+              <PasswordInput
+                id="staff-create-password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Min 8 characters"
+                value={createForm.password}
+                onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-create-password-confirm" className="block text-xs font-semibold text-slate-600 mb-1">
+                Confirm Password <span className="text-rose-600">*</span>
+              </label>
+              <PasswordInput
+                id="staff-create-password-confirm"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Repeat password"
+                value={createForm.password_confirmation}
+                onChange={(e) =>
+                  setCreateForm({ ...createForm, password_confirmation: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
           </div>
           <div className="flex justify-end gap-2">
             <button
@@ -394,17 +461,15 @@ export default function StaffManagementPage() {
             Setting a new password will immediately revoke all active login sessions for this account.
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
-            <input
-              type="password"
+            <PasswordInput
               required
               minLength={8}
               placeholder="New Password"
               value={resetForm.password}
               onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             />
-            <input
-              type="password"
+            <PasswordInput
               required
               minLength={8}
               placeholder="Confirm New Password"
@@ -412,7 +477,7 @@ export default function StaffManagementPage() {
               onChange={(e) =>
                 setResetForm({ ...resetForm, password_confirmation: e.target.value })
               }
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             />
           </div>
           <div className="flex justify-end gap-2">
@@ -451,7 +516,7 @@ export default function StaffManagementPage() {
         </form>
 
         {loading ? (
-          <div className="p-6 text-sm text-slate-500">Loading staff accounts...</div>
+          <TableSkeletonRows rows={5} columns={5} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -497,32 +562,28 @@ export default function StaffManagementPage() {
                           {staff.is_active ? 'Active' : 'Deactivated'}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => startEdit(staff)}
-                          className="text-xs font-medium text-[#0f2942] hover:underline cursor-pointer"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setResetTarget(staff)}
-                          className="text-xs font-medium text-amber-700 hover:underline cursor-pointer"
-                        >
-                          Reset Password
-                        </button>
-                        {!isSelf && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleActive(staff)}
-                            className={`text-xs font-medium hover:underline cursor-pointer ${
-                              staff.is_active ? 'text-red-700' : 'text-emerald-700'
-                            }`}
-                          >
-                            {staff.is_active ? 'Deactivate' : 'Reactivate'}
-                          </button>
-                        )}
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <RowActionsMenu
+                          label={`Actions for ${staff.name}`}
+                          actions={[
+                            {
+                              label: 'Edit',
+                              tone: 'primary',
+                              onClick: () => startEdit(staff),
+                            },
+                            {
+                              label: 'Reset Password',
+                              tone: 'warning',
+                              onClick: () => setResetTarget(staff),
+                            },
+                            {
+                              label: staff.is_active ? 'Deactivate' : 'Reactivate',
+                              tone: staff.is_active ? 'danger' : 'success',
+                              hidden: isSelf,
+                              onClick: () => handleToggleActive(staff),
+                            },
+                          ]}
+                        />
                       </td>
                     </tr>
                   );
