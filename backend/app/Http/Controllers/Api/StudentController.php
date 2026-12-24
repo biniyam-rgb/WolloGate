@@ -4,8 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\AcademicStatus;
+use App\Models\Computer;
+use App\Models\ComputerMovement;
+use App\Models\DataReconciliationLog;
 use App\Models\Student;
 use App\Models\StudentStatusHistory;
+use App\Models\StudentVerification;
 use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -39,6 +43,17 @@ class StudentController extends Controller
 
         if ($request->filled('is_temporary')) {
             $query->where('is_temporary', filter_var($request->query('is_temporary'), FILTER_VALIDATE_BOOLEAN));
+        }
+
+        if ($dataSource = trim((string) $request->query('data_source', ''))) {
+            $query->where('data_source', $dataSource);
+        }
+
+        if ($dataImportId = $request->query('data_import_id')) {
+            $importIdInt = (int) $dataImportId;
+            if ($importIdInt > 0) {
+                $query->whereHas('statusHistory', fn ($q) => $q->where('data_import_id', $importIdInt));
+            }
         }
 
         $perPage = min(max((int) $request->query('per_page', 25), 1), 100);
@@ -78,9 +93,14 @@ class StudentController extends Controller
         ]);
 
         $isTemporary = (bool) ($validated['is_temporary'] ?? false);
-        $statusCode = $isTemporary
-            ? ($validated['academic_status'] ?? 'pending_verification')
-            : ($validated['academic_status'] ?? 'active');
+        if ($isTemporary) {
+            return response()->json([
+                'message' => 'Temporary student records are disabled. Import official student records via Excel.',
+                'errors' => ['is_temporary' => ['Temporary student records are not allowed in WolloGate.']],
+            ], 422);
+        }
+
+        $statusCode = $validated['academic_status'] ?? 'active';
 
         $statusDef = AcademicStatus::where('code', $statusCode)->firstOrFail();
 
@@ -143,16 +163,66 @@ class StudentController extends Controller
 
     public function show(Student $student): JsonResponse
     {
-        $student->load('statusDefinition:id,code,name,allows_campus_entry')
-            ->loadCount(['computers', 'verifications']);
+        $student->load([
+            'statusDefinition:id,code,name,allows_campus_entry',
+            'computers' => fn ($q) => $q->with('latestValidMovement')->orderByDesc('registered_at'),
+            'verifications' => fn ($q) => $q->with('checkpoint:id,code,name')->limit(15),
+            'statusHistory' => fn ($q) => $q->with(['changedByUser:id,name,username', 'dataImport:id,file_name'])->limit(20),
+        ])->loadCount(['computers', 'verifications']);
 
         return response()->json([
             'student' => $this->formatStudent($student),
+            'computers' => $student->computers->map(fn (Computer $computer) => [
+                'id' => $computer->id,
+                'registration_code' => $computer->registration_code,
+                'serial_number' => $computer->serial_number,
+                'brand' => $computer->brand,
+                'model' => $computer->model,
+                'computer_type' => $computer->computer_type,
+                'status' => $computer->status,
+                'current_movement_state' => $computer->currentMovementState(),
+                'registered_at' => $computer->registered_at?->toIso8601String(),
+            ])->values(),
+            'recent_verifications' => $student->verifications->map(fn (StudentVerification $item) => [
+                'id' => $item->id,
+                'scanned_value' => $item->scanned_value,
+                'method' => $item->method,
+                'result' => $item->result,
+                'reason' => $item->denial_or_warning_reason,
+                'verified_at' => $item->verified_at?->toIso8601String(),
+                'checkpoint' => $item->checkpoint ? [
+                    'id' => $item->checkpoint->id,
+                    'code' => $item->checkpoint->code,
+                    'name' => $item->checkpoint->name,
+                ] : null,
+            ])->values(),
+            'status_history' => $student->statusHistory->map(fn (StudentStatusHistory $item) => [
+                'id' => $item->id,
+                'previous_status' => $item->previous_status,
+                'new_status' => $item->new_status,
+                'reason' => $item->reason,
+                'changed_at' => $item->changed_at?->toIso8601String(),
+                'changed_by' => $item->changedByUser ? [
+                    'id' => $item->changedByUser->id,
+                    'name' => $item->changedByUser->name,
+                    'username' => $item->changedByUser->username,
+                ] : null,
+                'data_import' => $item->dataImport ? [
+                    'id' => $item->dataImport->id,
+                    'file_name' => $item->dataImport->file_name,
+                ] : null,
+            ])->values(),
         ]);
     }
 
     public function update(Request $request, Student $student): JsonResponse
     {
+        if ($request->user()?->role?->slug === 'admin') {
+            return response()->json([
+                'message' => 'Student records are received via Excel import from the main university system and cannot be edited by an Administrator.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'student_number' => ['sometimes', 'required', 'string', 'max:64', Rule::unique('students', 'student_number')->ignore($student->id)],
             'full_name' => ['sometimes', 'required', 'string', 'max:255'],
@@ -276,6 +346,12 @@ class StudentController extends Controller
 
     public function uploadPhoto(Request $request, Student $student): JsonResponse
     {
+        if ($request->user()?->role?->slug === 'admin') {
+            return response()->json([
+                'message' => 'Student photos are received via Excel import from the main university system and cannot be changed by an Administrator.',
+            ], 403);
+        }
+
         $request->validate([
             'photo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
@@ -308,6 +384,13 @@ class StudentController extends Controller
         ]);
     }
 
+    public function destroy(Request $request, Student $student): JsonResponse
+    {
+        return response()->json([
+            'message' => 'Student records are received via Excel import from the main university system and cannot be deleted.',
+        ], 403);
+    }
+
     public function showPhoto(Student $student): StreamedResponse|JsonResponse
     {
         if (! $student->photo_path || ! Storage::disk('local')->exists($student->photo_path)) {
@@ -315,7 +398,7 @@ class StudentController extends Controller
         }
 
         return Storage::disk('local')->response($student->photo_path, null, [
-            'Cache-Control' => 'private, no-store, max-age=0',
+            'Cache-Control' => 'private, max-age=300',
         ]);
     }
 

@@ -10,6 +10,7 @@ use App\Models\StudentStatusHistory;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use OpenSpout\Common\Entity\Row;
@@ -22,6 +23,11 @@ use Throwable;
 
 class StudentImportService
 {
+    public function __construct(
+        private readonly XlsxEmbeddedImageExtractor $imageExtractor,
+        private readonly StudentDeletionService $deletionService,
+    ) {}
+
     private const HEADER_ALIASES = [
         'student_id' => 'student_number',
         'student_number' => 'student_number',
@@ -47,6 +53,17 @@ class StudentImportService
         'status' => 'academic_status',
         'photo_reference' => 'photo_reference',
         'photo' => 'photo_reference',
+        'student_photo' => 'photo_reference',
+        'picture' => 'photo_reference',
+        'photo_image' => 'photo_reference',
+        'barcode_value' => 'barcode_value',
+        'bar_code_value' => 'barcode_value',
+        'barcode_text' => 'barcode_value',
+        'qr_value' => 'barcode_value',
+        'card_id' => 'barcode_value',
+        'barcode' => 'barcode_column',
+        'bar_code' => 'barcode_column',
+        'qr_code' => 'barcode_column',
     ];
 
     private const REQUIRED_FIELDS = [
@@ -55,8 +72,15 @@ class StudentImportService
         'academic_status',
     ];
 
-    public function preview(UploadedFile $file, User $uploader, Request $request): array
+    public static function progressCacheKey(string $progressKey): string
     {
+        return "student_import_progress:{$progressKey}";
+    }
+
+    public function preview(UploadedFile $file, User $uploader, Request $request, ?string $progressKey = null): array
+    {
+        $this->reportProgress($progressKey, 'reading', 0, 0, 'Reading spreadsheet…', 'running', 5);
+
         $extension = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: '');
         $storedPath = Storage::disk('local')->putFileAs(
             'imports/students',
@@ -76,8 +100,9 @@ class StudentImportService
         ]);
 
         try {
-            $parsed = $this->parseSpreadsheet($absolutePath, $extension);
+            $parsed = $this->parseSpreadsheet($absolutePath, $extension, $progressKey, 'validating');
         } catch (Throwable $e) {
+            $this->reportProgress($progressKey, 'failed', 0, 0, $e->getMessage(), 'failed', 100);
             $errors = [['row' => 1, 'student_number' => null, 'error' => $e->getMessage()]];
             $dataImport->forceFill([
                 'status' => 'failed',
@@ -103,10 +128,12 @@ class StudentImportService
         }
 
         if (! empty($parsed['missing_columns'])) {
+            $missingMsg = 'Missing required columns: '.implode(', ', $parsed['missing_columns']);
+            $this->reportProgress($progressKey, 'failed', 0, $parsed['total_rows'], $missingMsg, 'failed', 100);
             $errors = [[
                 'row' => 1,
                 'student_number' => null,
-                'error' => 'Missing required columns: '.implode(', ', $parsed['missing_columns']),
+                'error' => $missingMsg,
             ]];
 
             $dataImport->forceFill([
@@ -140,6 +167,49 @@ class StudentImportService
             'errors_summary' => $parsed['errors'],
         ])->save();
 
+        $this->stagePreviewPhotos($dataImport, $parsed['valid_rows'], $progressKey);
+
+        $totalRows = $parsed['total_rows'];
+        $errorCount = count($parsed['errors']);
+        $doneMessage = sprintf(
+            'Validated %s of %s rows%s',
+            number_format($totalRows),
+            number_format($totalRows),
+            $errorCount > 0 ? " ({$errorCount} error".($errorCount === 1 ? '' : 's').')' : ''
+        );
+        $this->reportProgress($progressKey, 'validated', $totalRows, $totalRows, $doneMessage, 'completed', 100);
+
+        $previewRows = array_map(
+            function (array $row) use ($dataImport): array {
+                $previewUrl = $row['has_photo']
+                    ? "/api/imports/students/{$dataImport->id}/preview-photo/{$row['row']}"
+                    : null;
+
+                return [
+                    'row' => $row['row'],
+                    'action' => $row['action'],
+                    'student_number' => $row['student_number'],
+                    'full_name' => $row['full_name'],
+                    'email' => $row['email'],
+                    'phone' => $row['phone'],
+                    'department' => $row['department'],
+                    'faculty_college' => $row['faculty_college'],
+                    'program' => $row['program'],
+                    'year_batch' => $row['year_batch'],
+                    'academic_status_id' => $row['academic_status_id'],
+                    'academic_status' => $row['academic_status'],
+                    'academic_status_name' => $row['academic_status_name'],
+                    'barcode_value' => $row['barcode_value'],
+                    'has_barcode_image' => $row['has_barcode_image'],
+                    'photo_reference' => $row['photo_reference'],
+                    'has_photo' => $row['has_photo'],
+                    'photo_source' => $row['photo_source'],
+                    'preview_photo_url' => $previewUrl,
+                ];
+            },
+            array_slice($parsed['valid_rows'], 0, 100)
+        );
+
         AuditLogger::log(
             action: 'import.students_previewed',
             request: $request,
@@ -151,33 +221,43 @@ class StudentImportService
         return [
             'import' => $dataImport->fresh(),
             'missing_columns' => [],
-            'preview_rows' => array_slice($parsed['valid_rows'], 0, 25),
+            'preview_rows' => $previewRows,
             'errors' => $parsed['errors'],
             'summary' => $parsed['summary'],
         ];
     }
 
-    public function confirm(DataImport $dataImport, User $actor, Request $request): array
+    public function confirm(DataImport $dataImport, User $actor, Request $request, ?string $progressKey = null): array
     {
         if ($dataImport->status !== 'validated') {
-            throw new \RuntimeException('Only validated pending imports can be confirmed.');
+            $msg = 'Only validated pending imports can be confirmed.';
+            $this->reportProgress($progressKey, 'failed', 0, 0, $msg, 'failed', 100);
+            throw new \RuntimeException($msg);
         }
 
         if (! $dataImport->file_path || ! Storage::disk('local')->exists($dataImport->file_path)) {
-            throw new \RuntimeException('Import file is no longer available on server storage.');
+            $msg = 'Import file is no longer available on server storage.';
+            $this->reportProgress($progressKey, 'failed', 0, 0, $msg, 'failed', 100);
+            throw new \RuntimeException($msg);
         }
+
+        $this->reportProgress($progressKey, 'preparing', 0, 0, 'Preparing rows for import…', 'running', 5);
 
         $extension = strtolower(pathinfo($dataImport->file_path, PATHINFO_EXTENSION));
         $absolutePath = Storage::disk('local')->path($dataImport->file_path);
-        $parsed = $this->parseSpreadsheet($absolutePath, $extension);
+        $parsed = $this->parseSpreadsheet($absolutePath, $extension, $progressKey, 'preparing');
 
         if (! empty($parsed['missing_columns'])) {
-            throw new \RuntimeException('Missing required columns: '.implode(', ', $parsed['missing_columns']));
+            $msg = 'Missing required columns: '.implode(', ', $parsed['missing_columns']);
+            $this->reportProgress($progressKey, 'failed', 0, 0, $msg, 'failed', 100);
+            throw new \RuntimeException($msg);
         }
 
+        $validTotal = count($parsed['valid_rows']);
         $createdCount = 0;
         $updatedCount = 0;
         $reconciledCount = 0;
+        $photosImportedCount = 0;
         $skippedCount = count($parsed['errors']);
 
         DB::transaction(function () use (
@@ -185,14 +265,35 @@ class StudentImportService
             $dataImport,
             $actor,
             $request,
+            $progressKey,
+            $validTotal,
             $skippedCount,
             &$createdCount,
             &$updatedCount,
             &$reconciledCount,
+            &$photosImportedCount,
         ): void {
+            $processed = 0;
             foreach ($parsed['valid_rows'] as $row) {
+                $processed++;
+                if ($this->shouldReportProgress($processed, $validTotal)) {
+                    $pct = $validTotal > 0 ? 25 + (int) round(($processed / $validTotal) * 70) : 95;
+                    $this->reportProgress(
+                        $progressKey,
+                        'importing',
+                        $processed,
+                        $validTotal,
+                        sprintf('Importing… %s of %s rows', number_format($processed), number_format($validTotal)),
+                        'running',
+                        $pct
+                    );
+                }
+
                 $existing = Student::where('student_number', $row['student_number'])->first();
-                $resolvedPhotoPath = $this->resolveImportPhotoPath($row['photo_reference']);
+                $resolvedPhotoPath = $this->persistStudentPhotoForCommit($row, $dataImport, $existing?->photo_path);
+                if ($resolvedPhotoPath !== null && $resolvedPhotoPath !== $existing?->photo_path) {
+                    $photosImportedCount++;
+                }
 
                 if (! $existing) {
                     $student = Student::create([
@@ -304,14 +405,28 @@ class StudentImportService
                     'created_count' => $createdCount,
                     'updated_count' => $updatedCount,
                     'reconciled_count' => $reconciledCount,
+                    'photos_imported_count' => $photosImportedCount,
                     'error_count' => $errorCount,
                 ],
             );
         });
 
+        Storage::disk('local')->deleteDirectory("imports/previews/{$dataImport->id}");
+
+        $this->reportProgress(
+            $progressKey,
+            'completed',
+            $validTotal,
+            $validTotal,
+            sprintf('Imported %s of %s rows', number_format($validTotal), number_format($validTotal)),
+            'completed',
+            100
+        );
+
         return [
             'import' => $dataImport->fresh(),
             'reconciled_count' => $reconciledCount,
+            'photos_imported_count' => $photosImportedCount,
         ];
     }
 
@@ -353,8 +468,20 @@ class StudentImportService
         return $tempPath;
     }
 
-    private function parseSpreadsheet(string $absolutePath, string $extension): array
-    {
+    private function parseSpreadsheet(
+        string $absolutePath,
+        string $extension,
+        ?string $progressKey = null,
+        string $phase = 'validating',
+    ): array {
+        $embeddedImages = $extension === 'xlsx'
+            ? $this->imageExtractor->extractPrimarySheetImages($absolutePath)
+            : [];
+
+        $expectedTotalRows = $progressKey !== null
+            ? $this->countSpreadsheetDataRows($absolutePath, $extension, $embeddedImages)
+            : 0;
+
         $reader = $this->createReader($extension);
         $reader->open($absolutePath);
 
@@ -370,6 +497,8 @@ class StudentImportService
             ->keyBy(fn (Student $s) => strtoupper(trim($s->student_number)));
 
         $headerMap = null;
+        $photoColumnIndices = [];
+        $barcodeColumnIndices = [];
         $missingColumns = [];
         $validRows = [];
         $errors = [];
@@ -389,13 +518,21 @@ class StudentImportService
                         $row->getCells(),
                     );
 
-                    // Skip blank rows before or between data.
-                    if ($this->isEmptyRow($cells)) {
+                    // Skip blank rows before or between data, unless embedded images exist on the row.
+                    if ($this->isEmptyRow($cells) && empty($embeddedImages[$rowIndex])) {
                         continue;
                     }
 
                     if ($headerMap === null) {
                         $headerMap = $this->mapHeaders($cells);
+                        foreach ($headerMap as $colIdx => $fieldName) {
+                            if ($fieldName === 'photo_reference') {
+                                $photoColumnIndices[] = $colIdx;
+                            } elseif ($fieldName === 'barcode_column') {
+                                $barcodeColumnIndices[] = $colIdx;
+                            }
+                        }
+
                         foreach (self::REQUIRED_FIELDS as $requiredField) {
                             if (! in_array($requiredField, $headerMap, true)) {
                                 $missingColumns[] = $requiredField === 'student_number'
@@ -418,17 +555,48 @@ class StudentImportService
                     }
 
                     $totalDataRows++;
+                    if ($progressKey !== null && $expectedTotalRows > 0 && $this->shouldReportProgress($totalDataRows, $expectedTotalRows)) {
+                        $labelPrefix = $phase === 'preparing' ? 'Preparing…' : 'Validating…';
+                        $pct = $phase === 'preparing'
+                            ? 5 + (int) round(($totalDataRows / $expectedTotalRows) * 20)
+                            : 10 + (int) round(($totalDataRows / $expectedTotalRows) * 70);
+                        $this->reportProgress(
+                            $progressKey,
+                            $phase,
+                            $totalDataRows,
+                            $expectedTotalRows,
+                            sprintf(
+                                '%s %s of %s rows',
+                                $labelPrefix,
+                                number_format($totalDataRows),
+                                number_format($expectedTotalRows)
+                            ),
+                            'running',
+                            $pct
+                        );
+                    }
                     $assoc = $this->extractRowFields($cells, $headerMap);
                     $studentNumber = trim((string) ($assoc['student_number'] ?? ''));
                     $fullName = trim((string) ($assoc['full_name'] ?? ''));
                     $rawStatus = trim((string) ($assoc['academic_status'] ?? ''));
                     $email = trim((string) ($assoc['email'] ?? ''));
+                    $barcodeValue = trim((string) ($assoc['barcode_value'] ?? ''));
 
                     if ($studentNumber === '') {
                         $errors[] = [
                             'row' => $rowIndex,
                             'student_number' => null,
                             'error' => 'Missing student_id / student_number.',
+                        ];
+
+                        continue;
+                    }
+
+                    if ($barcodeValue !== '' && strcasecmp($studentNumber, $barcodeValue) !== 0) {
+                        $errors[] = [
+                            'row' => $rowIndex,
+                            'student_number' => $studentNumber,
+                            'error' => "Barcode Value '{$barcodeValue}' does not match Student ID '{$studentNumber}'.",
                         ];
 
                         continue;
@@ -493,6 +661,15 @@ class StudentImportService
                         $newCount++;
                     }
 
+                    $photoRef = $this->nullableString($assoc['photo_reference'] ?? null);
+                    $embeddedPhoto = $this->findRowImageForColumns($embeddedImages[$rowIndex] ?? [], $photoColumnIndices);
+                    $embeddedBarcode = $this->findRowImageForColumns($embeddedImages[$rowIndex] ?? [], $barcodeColumnIndices);
+                    $resolvedFilePhoto = $embeddedPhoto === null ? $this->resolveImportPhotoPath($photoRef) : null;
+                    $hasPhoto = $embeddedPhoto !== null || $resolvedFilePhoto !== null;
+                    $photoSource = $embeddedPhoto !== null
+                        ? 'embedded_excel'
+                        : ($resolvedFilePhoto !== null ? 'server_file' : null);
+
                     $validRows[] = [
                         'row' => $rowIndex,
                         'action' => $actionType,
@@ -507,7 +684,12 @@ class StudentImportService
                         'academic_status_id' => $statusDef->id,
                         'academic_status' => $statusDef->code,
                         'academic_status_name' => $statusDef->name,
-                        'photo_reference' => $this->nullableString($assoc['photo_reference'] ?? null),
+                        'barcode_value' => $barcodeValue !== '' ? $barcodeValue : null,
+                        'has_barcode_image' => $embeddedBarcode !== null,
+                        'photo_reference' => $photoRef,
+                        'has_photo' => $hasPhoto,
+                        'photo_source' => $photoSource,
+                        'embedded_photo' => $embeddedPhoto,
                     ];
                 }
 
@@ -620,5 +802,309 @@ class StudentImportService
         $candidate = 'import_photos/'.$cleanName;
 
         return Storage::disk('local')->exists($candidate) ? $candidate : null;
+    }
+
+    /**
+     * @param  array<int, array{bytes: string, ext: string, mime: string}>  $rowImages
+     * @param  array<int, int>  $targetColumns
+     * @return array{bytes: string, ext: string, mime: string}|null
+     */
+    private function findRowImageForColumns(array $rowImages, array $targetColumns): ?array
+    {
+        foreach ($targetColumns as $colIndex) {
+            if (isset($rowImages[$colIndex])) {
+                return $rowImages[$colIndex];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $validRows
+     */
+    private function stagePreviewPhotos(DataImport $dataImport, array $validRows, ?string $progressKey = null): void
+    {
+        $prefix = "imports/previews/{$dataImport->id}";
+        Storage::disk('local')->deleteDirectory($prefix);
+
+        $photoRows = array_values(array_filter(
+            $validRows,
+            fn (array $row): bool => ! empty($row['embedded_photo']['bytes'])
+                || (($row['photo_source'] ?? null) === 'server_file' && ! empty($row['photo_reference']))
+        ));
+        $photoTotal = count($photoRows);
+        $photoDone = 0;
+
+        foreach ($photoRows as $row) {
+            if (! empty($row['embedded_photo']['bytes'])) {
+                $ext = $row['embedded_photo']['ext'] ?? 'jpg';
+                Storage::disk('local')->put("{$prefix}/row_{$row['row']}.{$ext}", $row['embedded_photo']['bytes']);
+            } elseif (($row['photo_source'] ?? null) === 'server_file' && ! empty($row['photo_reference'])) {
+                $resolved = $this->resolveImportPhotoPath($row['photo_reference']);
+                if ($resolved && Storage::disk('local')->exists($resolved)) {
+                    $ext = strtolower(pathinfo($resolved, PATHINFO_EXTENSION)) ?: 'jpg';
+                    Storage::disk('local')->put("{$prefix}/row_{$row['row']}.{$ext}", Storage::disk('local')->get($resolved));
+                }
+            }
+
+            $photoDone++;
+            if ($progressKey !== null && $this->shouldReportProgress($photoDone, $photoTotal)) {
+                $pct = $photoTotal > 0 ? 80 + (int) round(($photoDone / $photoTotal) * 18) : 98;
+                $this->reportProgress(
+                    $progressKey,
+                    'staging_photos',
+                    $photoDone,
+                    $photoTotal,
+                    sprintf('Extracting photos… %s of %s', number_format($photoDone), number_format($photoTotal)),
+                    'running',
+                    $pct
+                );
+            }
+        }
+    }
+
+    /**
+     * @param  array<int, array<int, array{bytes: string, ext: string, mime: string}>>  $embeddedImages
+     */
+    private function countSpreadsheetDataRows(string $absolutePath, string $extension, array $embeddedImages): int
+    {
+        $reader = $this->createReader($extension);
+        $reader->open($absolutePath);
+        $headerSeen = false;
+        $dataRows = 0;
+
+        try {
+            foreach ($reader->getSheetIterator() as $sheet) {
+                $rowIndex = 0;
+                foreach ($sheet->getRowIterator() as $row) {
+                    $rowIndex++;
+                    $cells = array_map(
+                        fn ($cell) => $this->normalizeCellValue($cell->getValue()),
+                        $row->getCells(),
+                    );
+                    if ($this->isEmptyRow($cells) && empty($embeddedImages[$rowIndex])) {
+                        continue;
+                    }
+                    if (! $headerSeen) {
+                        $headerSeen = true;
+
+                        continue;
+                    }
+                    $dataRows++;
+                }
+                break;
+            }
+        } finally {
+            $reader->close();
+        }
+
+        return $dataRows;
+    }
+
+    private function shouldReportProgress(int $processed, int $total): bool
+    {
+        if ($processed <= 1 || $processed >= $total) {
+            return true;
+        }
+
+        $step = max(1, min(50, (int) ceil($total / 40)));
+
+        return ($processed % $step) === 0;
+    }
+
+    private function reportProgress(
+        ?string $progressKey,
+        string $step,
+        int $processed,
+        int $total,
+        string $message,
+        string $status = 'running',
+        ?int $percent = null,
+    ): void {
+        if (! $progressKey) {
+            return;
+        }
+
+        $computedPercent = $percent ?? ($total > 0 ? (int) round(($processed / $total) * 100) : 0);
+        Cache::put(
+            self::progressCacheKey($progressKey),
+            [
+                'step' => $step,
+                'status' => $status,
+                'processed' => $processed,
+                'total' => $total,
+                'percent' => max(0, min(100, $computedPercent)),
+                'message' => $message,
+                'updated_at' => now()->toIso8601String(),
+            ],
+            now()->addMinutes(10)
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function persistStudentPhotoForCommit(array $row, DataImport $dataImport, ?string $previousPhotoPath): ?string
+    {
+        if (! empty($row['embedded_photo']['bytes'])) {
+            $ext = $row['embedded_photo']['ext'] ?? 'jpg';
+            $storedPath = "photos/students/import_{$dataImport->id}_row_{$row['row']}_".uniqid('', true).".{$ext}";
+            Storage::disk('local')->put($storedPath, $row['embedded_photo']['bytes']);
+
+            if (
+                $previousPhotoPath &&
+                $previousPhotoPath !== $storedPath &&
+                str_starts_with($previousPhotoPath, 'photos/students/') &&
+                Storage::disk('local')->exists($previousPhotoPath)
+            ) {
+                Storage::disk('local')->delete($previousPhotoPath);
+            }
+
+            return $storedPath;
+        }
+
+        return $this->resolveImportPhotoPath($row['photo_reference'] ?? null);
+    }
+
+    public function resolvePreviewPhotoPath(DataImport $dataImport, int $row): ?string
+    {
+        foreach (['jpg', 'png', 'webp', 'gif'] as $ext) {
+            $candidate = "imports/previews/{$dataImport->id}/row_{$row}.{$ext}";
+            if (Storage::disk('local')->exists($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * List all students created or updated by a given import batch.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listStudentsForImport(DataImport $dataImport): array
+    {
+        $histories = StudentStatusHistory::query()
+            ->where('data_import_id', $dataImport->id)
+            ->orderBy('id')
+            ->get();
+
+        $actionByStudent = [];
+        foreach ($histories as $history) {
+            if (! isset($actionByStudent[$history->student_id])) {
+                $actionByStudent[$history->student_id] = $history->previous_status === null ? 'created' : 'updated';
+            }
+        }
+
+        $studentIds = array_keys($actionByStudent);
+        if (empty($studentIds)) {
+            return [];
+        }
+
+        return Student::query()
+            ->whereIn('id', $studentIds)
+            ->with('statusDefinition:id,code,name,allows_campus_entry')
+            ->withCount(['computers', 'verifications'])
+            ->orderBy('full_name')
+            ->get()
+            ->map(function (Student $student) use ($actionByStudent): array {
+                $hasPhoto = (bool) ($student->photo_path && Storage::disk('local')->exists($student->photo_path));
+
+                return [
+                    'id' => $student->id,
+                    'student_number' => $student->student_number,
+                    'full_name' => $student->full_name,
+                    'email' => $student->email,
+                    'phone' => $student->phone,
+                    'department' => $student->department,
+                    'faculty_college' => $student->faculty_college,
+                    'program' => $student->program,
+                    'year_batch' => $student->year_batch,
+                    'academic_status' => $student->academic_status,
+                    'academic_status_name' => $student->statusDefinition?->name ?? $student->academic_status,
+                    'has_photo' => $hasPhoto,
+                    'photo_url' => $hasPhoto ? "/api/students/{$student->id}/photo" : null,
+                    'computers_count' => $student->computers_count ?? 0,
+                    'verifications_count' => $student->verifications_count ?? 0,
+                    'import_action' => $actionByStudent[$student->id] ?? 'imported',
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Delete an import batch record and staged files; optionally roll back unused students created by it.
+     *
+     * @return array{deleted_students_count: int, preserved_students_count: int}
+     */
+    public function deleteImportBatch(DataImport $dataImport, bool $deleteStudents, User $actor, Request $request): array
+    {
+        $deletedStudentsCount = 0;
+        $preservedStudentsCount = 0;
+
+        if ($deleteStudents) {
+            $createdStudentIds = StudentStatusHistory::query()
+                ->where('data_import_id', $dataImport->id)
+                ->whereNull('previous_status')
+                ->pluck('student_id')
+                ->unique()
+                ->all();
+
+            $students = Student::whereIn('id', $createdStudentIds)->get();
+
+            foreach ($students as $student) {
+                $touchedByOtherHistory = StudentStatusHistory::query()
+                    ->where('student_id', $student->id)
+                    ->where(function ($q) use ($dataImport): void {
+                        $q->whereNull('data_import_id')
+                            ->orWhere('data_import_id', '!=', $dataImport->id);
+                    })
+                    ->exists();
+
+                if ($touchedByOtherHistory) {
+                    $preservedStudentsCount++;
+
+                    continue;
+                }
+
+                $outcome = $this->deletionService->deleteIfUnused($student, $actor, $request);
+                if ($outcome['deleted']) {
+                    $deletedStudentsCount++;
+                } else {
+                    $preservedStudentsCount++;
+                }
+            }
+        }
+
+        if ($dataImport->file_path && Storage::disk('local')->exists($dataImport->file_path)) {
+            Storage::disk('local')->delete($dataImport->file_path);
+        }
+        Storage::disk('local')->deleteDirectory("imports/previews/{$dataImport->id}");
+
+        $snapshot = [
+            'data_import_id' => $dataImport->id,
+            'file_name' => $dataImport->file_name,
+            'status' => $dataImport->status,
+            'delete_students' => $deleteStudents,
+            'deleted_students_count' => $deletedStudentsCount,
+            'preserved_students_count' => $preservedStudentsCount,
+        ];
+
+        $dataImport->delete();
+
+        AuditLogger::log(
+            action: 'import.students_deleted',
+            request: $request,
+            userId: $actor->id,
+            oldValues: $snapshot,
+        );
+
+        return [
+            'deleted_students_count' => $deletedStudentsCount,
+            'preserved_students_count' => $preservedStudentsCount,
+        ];
     }
 }

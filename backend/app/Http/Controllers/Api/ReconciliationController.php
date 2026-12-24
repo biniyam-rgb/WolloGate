@@ -87,7 +87,7 @@ class ReconciliationController extends Controller
 
         return response()->json([
             'temporary_students' => $temporaryStudents,
-            'temporary_staff_members' => $temporaryStaff,
+            'temporary_staff_members' => [],
             'reconciliation_logs' => $logs,
         ]);
     }
@@ -95,7 +95,7 @@ class ReconciliationController extends Controller
     public function review(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'record_type' => ['required', Rule::in(['student', 'staff_member'])],
+            'record_type' => ['required', Rule::in(['student'])],
             'action' => ['required', Rule::in(['promote', 'merge'])],
             'temporary_id' => ['required', 'integer'],
             'official_id' => ['required_if:action,merge', 'nullable', 'integer'],
@@ -105,11 +105,7 @@ class ReconciliationController extends Controller
 
         $actorId = $request->user()->id;
 
-        if ($validated['record_type'] === 'student') {
-            return $this->reconcileStudent($validated, $actorId, $request);
-        }
-
-        return $this->reconcileStaffMember($validated, $actorId, $request);
+        return $this->reconcileStudent($validated, $actorId, $request);
     }
 
     private function reconcileStudent(array $validated, int $actorId, Request $request): JsonResponse
