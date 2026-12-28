@@ -11,6 +11,7 @@ use App\Models\Student;
 use App\Models\StudentStatusHistory;
 use App\Models\StudentVerification;
 use App\Services\AuditLogger;
+use App\Support\ValidationRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,16 @@ class StudentController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:120'],
+            'academic_status' => ['nullable', 'string', 'exists:academic_statuses,code'],
+            'is_temporary' => ['nullable', 'in:0,1,true,false'],
+            'data_source' => ['nullable', 'string', 'max:64'],
+            'data_import_id' => ['nullable', 'integer', 'exists:data_imports,id'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
         $canViewEntries = (bool) $request->user()?->hasPermission('reports.view_all');
 
         $query = Student::query()
@@ -29,7 +40,7 @@ class StudentController extends Controller
             ->withCount($canViewEntries ? ['computers', 'verifications'] : ['computers'])
             ->orderBy('full_name');
 
-        if ($search = trim((string) $request->query('search', ''))) {
+        if ($search = trim((string) ($validated['search'] ?? ''))) {
             $query->where(function ($q) use ($search): void {
                 $q->where('student_number', 'like', "%{$search}%")
                     ->orWhere('full_name', 'like', "%{$search}%")
@@ -39,26 +50,24 @@ class StudentController extends Controller
             });
         }
 
-        if ($status = trim((string) $request->query('academic_status', ''))) {
+        if ($status = trim((string) ($validated['academic_status'] ?? ''))) {
             $query->where('academic_status', $status);
         }
 
-        if ($request->filled('is_temporary')) {
-            $query->where('is_temporary', filter_var($request->query('is_temporary'), FILTER_VALIDATE_BOOLEAN));
+        if (array_key_exists('is_temporary', $validated) && $validated['is_temporary'] !== null && $validated['is_temporary'] !== '') {
+            $query->where('is_temporary', filter_var($validated['is_temporary'], FILTER_VALIDATE_BOOLEAN));
         }
 
-        if ($dataSource = trim((string) $request->query('data_source', ''))) {
+        if ($dataSource = trim((string) ($validated['data_source'] ?? ''))) {
             $query->where('data_source', $dataSource);
         }
 
-        if ($dataImportId = $request->query('data_import_id')) {
-            $importIdInt = (int) $dataImportId;
-            if ($importIdInt > 0) {
-                $query->whereHas('statusHistory', fn ($q) => $q->where('data_import_id', $importIdInt));
-            }
+        if (! empty($validated['data_import_id'])) {
+            $importIdInt = (int) $validated['data_import_id'];
+            $query->whereHas('statusHistory', fn ($q) => $q->where('data_import_id', $importIdInt));
         }
 
-        $perPage = min(max((int) $request->query('per_page', 25), 1), 100);
+        $perPage = (int) ($validated['per_page'] ?? 25);
         $paginated = $query->paginate($perPage);
 
         $statuses = AcademicStatus::query()
@@ -81,10 +90,10 @@ class StudentController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'student_number' => ['required', 'string', 'max:64', 'unique:students,student_number'],
-            'full_name' => ['required', 'string', 'max:255'],
+            'student_number' => ['required', 'string', 'min:2', 'max:64', 'unique:students,student_number'],
+            'full_name' => ['required', 'string', 'min:2', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:50'],
+            'phone' => ValidationRules::phone(),
             'department' => ['nullable', 'string', 'max:255'],
             'faculty_college' => ['nullable', 'string', 'max:255'],
             'program' => ['nullable', 'string', 'max:255'],
@@ -92,7 +101,7 @@ class StudentController extends Controller
             'academic_status' => ['sometimes', 'string', 'exists:academic_statuses,code'],
             'is_temporary' => ['sometimes', 'boolean'],
             'reason' => ['nullable', 'string', 'max:500'],
-        ]);
+        ], ValidationRules::messages());
 
         $isTemporary = (bool) ($validated['is_temporary'] ?? false);
         if ($isTemporary) {
@@ -234,17 +243,17 @@ class StudentController extends Controller
         }
 
         $validated = $request->validate([
-            'student_number' => ['sometimes', 'required', 'string', 'max:64', Rule::unique('students', 'student_number')->ignore($student->id)],
-            'full_name' => ['sometimes', 'required', 'string', 'max:255'],
+            'student_number' => ['sometimes', 'required', 'string', 'min:2', 'max:64', Rule::unique('students', 'student_number')->ignore($student->id)],
+            'full_name' => ['sometimes', 'required', 'string', 'min:2', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:50'],
+            'phone' => ValidationRules::phone(),
             'department' => ['nullable', 'string', 'max:255'],
             'faculty_college' => ['nullable', 'string', 'max:255'],
             'program' => ['nullable', 'string', 'max:255'],
             'year_batch' => ['nullable', 'string', 'max:64'],
             'academic_status' => ['sometimes', 'required', 'string', 'exists:academic_statuses,code'],
             'reason' => ['nullable', 'string', 'max:500'],
-        ]);
+        ], ValidationRules::messages());
 
         $actorId = $request->user()->id;
         $previousStatus = $student->academic_status;

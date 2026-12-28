@@ -10,6 +10,7 @@ use App\Models\Student;
 use App\Models\SystemSetting;
 use App\Services\AuditLogger;
 use App\Services\ComputerExitNotificationService;
+use App\Support\ValidationRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,13 @@ class ComputerController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:120'],
+            'status' => ['nullable', 'string', Rule::in(['active', 'inactive'])],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
         $query = Computer::query()
             ->where('owner_type', 'student')
             ->with([
@@ -43,7 +51,7 @@ class ComputerController extends Controller
             ->orderByDesc('registered_at')
             ->orderByDesc('id');
 
-        if ($search = trim((string) $request->query('search', ''))) {
+        if ($search = trim((string) ($validated['search'] ?? ''))) {
             $normalized = strtoupper($search);
             $query->where(function ($q) use ($search, $normalized): void {
                 $q->where('serial_number', 'like', "%{$normalized}%")
@@ -57,11 +65,11 @@ class ComputerController extends Controller
             });
         }
 
-        if ($status = trim((string) $request->query('status', ''))) {
+        if ($status = trim((string) ($validated['status'] ?? ''))) {
             $query->where('status', $status);
         }
 
-        $perPage = min(max((int) $request->query('per_page', 10), 1), 100);
+        $perPage = (int) ($validated['per_page'] ?? 10);
         $paginated = $query->paginate($perPage);
 
         return response()->json([
@@ -79,16 +87,16 @@ class ComputerController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'serial_number' => ['required', 'string', 'max:120'],
-            'brand' => ['required', 'string', 'max:120'],
-            'model' => ['required', 'string', 'max:120'],
+            'serial_number' => ValidationRules::serialNumber(),
+            'brand' => ['required', 'string', 'min:2', 'max:120'],
+            'model' => ['required', 'string', 'min:2', 'max:120'],
             'computer_type' => ['sometimes', 'string', Rule::in(self::ALLOWED_TYPES)],
             'owner_type' => ['sometimes', Rule::in(['student'])],
             'student_id' => ['required', 'integer', 'exists:students,id'],
             'owner_email' => ['nullable', 'email', 'max:255'],
-            'owner_phone' => ['nullable', 'string', 'max:50'],
+            'owner_phone' => ValidationRules::phone(),
             'notes' => ['nullable', 'string', 'max:1000'],
-        ]);
+        ], ValidationRules::messages());
 
         $normalizedSerial = strtoupper(trim($validated['serial_number']));
         if ($normalizedSerial === '') {
@@ -197,13 +205,13 @@ class ComputerController extends Controller
         }
 
         $validated = $request->validate([
-            'brand' => ['sometimes', 'required', 'string', 'max:120'],
-            'model' => ['sometimes', 'required', 'string', 'max:120'],
+            'brand' => ['sometimes', 'required', 'string', 'min:2', 'max:120'],
+            'model' => ['sometimes', 'required', 'string', 'min:2', 'max:120'],
             'computer_type' => ['sometimes', 'required', 'string', Rule::in(self::ALLOWED_TYPES)],
             'owner_email' => ['sometimes', 'required', 'email', 'max:255'],
-            'owner_phone' => ['nullable', 'string', 'max:50'],
+            'owner_phone' => ValidationRules::phone(),
             'notes' => ['nullable', 'string', 'max:1000'],
-        ]);
+        ], ValidationRules::messages());
 
         $oldSnapshot = [
             'brand' => $computer->brand,

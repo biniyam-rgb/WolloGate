@@ -145,6 +145,10 @@ class StudentImportController extends Controller
 
     public function destroy(Request $request, DataImport $dataImport): JsonResponse
     {
+        $request->validate([
+            'delete_students' => ['sometimes', 'in:0,1,true,false'],
+        ]);
+
         $deleteStudents = filter_var($request->query('delete_students', false), FILTER_VALIDATE_BOOLEAN);
         if ($deleteStudents) {
             return response()->json([
