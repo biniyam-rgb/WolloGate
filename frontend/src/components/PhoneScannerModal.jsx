@@ -110,6 +110,7 @@ export default function PhoneScannerModal({
   const onScanRef = useRef(onScan);
   const modalOpenRef = useRef(modalOpen);
   const lastProcessedScanIdRef = useRef('');
+  const manualHostEditedRef = useRef(false);
 
   useEffect(() => {
     onScanRef.current = onScan;
@@ -188,6 +189,25 @@ export default function PhoneScannerModal({
         setPollWarning('');
         setPhoneConnected(Boolean(data.phone_connected));
 
+        if (Array.isArray(data.lan_ips) && data.lan_ips.length > 0) {
+          setLanIps((prev) =>
+            prev.length === data.lan_ips.length && prev.every((ip, i) => ip === data.lan_ips[i])
+              ? prev
+              : data.lan_ips,
+          );
+          const currentHost = window.location.hostname;
+          const isLocalhost =
+            currentHost === 'localhost' || currentHost === '127.0.0.1' || currentHost === '::1';
+          if (isLocalhost && !manualHostEditedRef.current) {
+            setSelectedHost((prev) => {
+              if (!prev || prev === 'localhost' || prev === '127.0.0.1' || prev === '::1') {
+                return data.lan_ips[0];
+              }
+              return data.lan_ips.includes(prev) ? prev : data.lan_ips[0];
+            });
+          }
+        }
+
         if (data.last_scan_value) {
           setLastScanValue(data.last_scan_value);
         }
@@ -256,6 +276,7 @@ export default function PhoneScannerModal({
       setLanIps(detectedIps);
       const currentHost = window.location.hostname;
       const isLocalhost = currentHost === 'localhost' || currentHost === '127.0.0.1' || currentHost === '::1';
+      manualHostEditedRef.current = false;
       setSelectedHost(isLocalhost && detectedIps.length > 0 ? detectedIps[0] : currentHost);
       setPhoneConnected(false);
       setLastScanValue('');
@@ -418,6 +439,12 @@ export default function PhoneScannerModal({
                   <span className="font-mono font-semibold text-slate-900">{lastScanValue}</span>
                 </p>
               )}
+
+              {pairingUrl && (
+                <p className="text-[10px] font-mono text-slate-500 break-all text-center max-w-full px-2">
+                  {pairingUrl}
+                </p>
+              )}
             </div>
 
             {session && (
@@ -429,7 +456,10 @@ export default function PhoneScannerModal({
                   <select
                     id="phone-scanner-host"
                     value={selectedHost}
-                    onChange={(e) => setSelectedHost(e.target.value)}
+                    onChange={(e) => {
+                      manualHostEditedRef.current = true;
+                      setSelectedHost(e.target.value);
+                    }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-800"
                   >
                     {lanIps.map((ip) => (
@@ -443,7 +473,10 @@ export default function PhoneScannerModal({
                     id="phone-scanner-host"
                     type="text"
                     value={selectedHost}
-                    onChange={(e) => setSelectedHost(e.target.value)}
+                    onChange={(e) => {
+                      manualHostEditedRef.current = true;
+                      setSelectedHost(e.target.value);
+                    }}
                     placeholder="e.g. 192.168.1.25"
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-800"
                   />
