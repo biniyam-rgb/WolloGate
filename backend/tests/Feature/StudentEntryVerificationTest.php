@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AcademicStatus;
 use App\Models\Checkpoint;
 use App\Models\Student;
+use Carbon\Carbon;
 use Database\Seeders\AcademicStatusSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SystemSettingSeeder;
@@ -15,6 +16,18 @@ use Tests\TestCase;
 class StudentEntryVerificationTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(Carbon::create(2026, 12, 24, 14, 0, 0, 'Africa/Addis_Ababa'));
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
 
     public function test_checkpoint_selection_supports_barcode_or_manual_lookup_photo_and_allow_or_reject(): void
     {

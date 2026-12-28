@@ -7,6 +7,7 @@ use App\Models\Checkpoint;
 use App\Models\Role;
 use App\Models\Student;
 use App\Models\User;
+use Carbon\Carbon;
 use Database\Seeders\AcademicStatusSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -21,6 +22,18 @@ class CheckpointManagementTest extends TestCase
         'Referer' => 'http://localhost:5173',
         'Origin' => 'http://localhost:5173',
     ];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(Carbon::create(2026, 12, 24, 14, 0, 0, 'Africa/Addis_Ababa'));
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
 
     public function test_admin_can_create_edit_deactivate_and_reactivate_checkpoints(): void
     {

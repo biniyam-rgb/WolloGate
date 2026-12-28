@@ -80,7 +80,7 @@ class ComputerVerificationTest extends TestCase
 
         $this->actingAs($itOfficer)->withHeaders($this->spaHeaders);
 
-        // Email is required before registering a personal computer.
+        // Email is required unless supplied during registration.
         $this->postJson('/api/computers', [
             'owner_type' => 'student',
             'student_id' => $studentWithoutEmail->id,
@@ -88,6 +88,33 @@ class ComputerVerificationTest extends TestCase
             'brand' => 'HP',
             'model' => 'ProBook',
         ])->assertUnprocessable();
+
+        // Supplying owner_email and owner_phone works even if the student record has no email.
+        $contactComputerId = $this->postJson('/api/computers', [
+            'owner_type' => 'student',
+            'student_id' => $studentWithoutEmail->id,
+            'owner_email' => 'contact@wollo.edu.et',
+            'owner_phone' => '+251911223344',
+            'serial_number' => 'SN-WITH-CONTACT-01',
+            'brand' => 'HP',
+            'model' => 'ProBook',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('computer.owner_email', 'contact@wollo.edu.et')
+            ->assertJsonPath('computer.owner_phone', '+251911223344')
+            ->json('computer.id');
+
+        // IT Officer can edit computer details including owner email and phone.
+        $this->putJson("/api/computers/{$contactComputerId}", [
+            'brand' => 'HP Inc',
+            'model' => 'ProBook 450',
+            'owner_email' => 'updated@wollo.edu.et',
+            'owner_phone' => '+251922334455',
+        ])
+            ->assertOk()
+            ->assertJsonPath('computer.brand', 'HP Inc')
+            ->assertJsonPath('computer.owner_email', 'updated@wollo.edu.et')
+            ->assertJsonPath('computer.owner_phone', '+251922334455');
 
         // Register a personal computer for Abebe.
         $createRes = $this->postJson('/api/computers', [
@@ -135,7 +162,7 @@ class ComputerVerificationTest extends TestCase
             ->assertJsonPath('movement.is_valid_movement', true)
             ->assertJsonPath('movement.officer.id', $itOfficer->id);
 
-        // Lookup reflects outside state before return, then returned after return.
+        // Lookup reflects outside state after exit, and computer return is rejected (exit only).
         $this->postJson('/api/computer-verifications/lookup', [
             'query' => 'SN-DELL-7788',
         ])
@@ -148,13 +175,7 @@ class ComputerVerificationTest extends TestCase
             'computer_id' => $computerId,
             'movement_type' => 'return',
             'verification_result' => 'verified',
-        ])->assertCreated();
-
-        $this->postJson('/api/computer-verifications/lookup', [
-            'query' => 'SN-DELL-7788',
-        ])
-            ->assertOk()
-            ->assertJsonPath('computer.current_movement_state', 'recorded_returned');
+        ])->assertUnprocessable();
 
         // Deactivate computer and verify same serial can be re-registered while history remains.
         $this->patchJson("/api/computers/{$computerId}/deactivate", [
@@ -173,7 +194,7 @@ class ComputerVerificationTest extends TestCase
 
         $this->getJson("/api/computers/{$computerId}/movements")
             ->assertOk()
-            ->assertJsonCount(2, 'movements');
+            ->assertJsonCount(1, 'movements');
     }
 
     public function test_valid_computer_exit_queues_and_sends_owner_email_without_blocking_failures(): void
@@ -237,16 +258,14 @@ class ComputerVerificationTest extends TestCase
         });
         $this->assertSame('sent', $log->fresh()->status);
 
-        // 2. Computer RETURN must NOT send an exit email notification.
+        // 2. Computer RETURN is no longer supported (rejected with 422, no notification created).
         $this->postJson('/api/computer-verifications/record', [
             'checkpoint_id' => $checkpoint->id,
             'scanned_serial' => 'SN-EXIT-MAIL-01',
             'computer_id' => $computerId,
             'movement_type' => 'return',
             'verification_result' => 'verified',
-        ])
-            ->assertCreated()
-            ->assertJsonPath('notification', null);
+        ])->assertUnprocessable();
 
         $this->assertDatabaseCount('notifications', 1);
 
