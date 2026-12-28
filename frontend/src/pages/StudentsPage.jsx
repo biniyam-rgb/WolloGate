@@ -279,9 +279,9 @@ export default function StudentsPage() {
       )}
 
       <div className="space-y-5">
-          {isAdmin && (
+          {!canEditStudents && (
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
-              Official student records and photos come from the main university system via Excel import. Administrators can view records and history, but cannot edit, delete, or change student photos.
+              Official student records and photos come from the main university system via Excel import. Student records are read-only here.
             </div>
           )}
 

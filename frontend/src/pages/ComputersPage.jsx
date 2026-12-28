@@ -1,6 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ButtonSpinner, TableSkeletonRows } from '../components/LoadingUI';
+import ComputerBarcodeModal from '../components/ComputerBarcodeModal';
 import PaginationBar from '../components/PaginationBar';
+import PhoneScannerModal from '../components/PhoneScannerModal';
 import ProtectedPhoto from '../components/ProtectedPhoto';
 import RowActionsMenu from '../components/RowActionsMenu';
 import { useAuth } from '../context/authContext';
@@ -28,12 +30,6 @@ function movementStateBadge(state) {
     return {
       label: 'Outside Campus',
       cls: 'bg-amber-50 text-amber-800 border-amber-200',
-    };
-  }
-  if (state === 'recorded_returned') {
-    return {
-      label: 'Returned to Campus',
-      cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     };
   }
   return {
@@ -77,6 +73,8 @@ export default function ComputersPage() {
   // Registration form & student owner picker
   const [regForm, setRegForm] = useState({
     student_id: '',
+    owner_email: '',
+    owner_phone: '',
     serial_number: '',
     brand: '',
     model: '',
@@ -87,14 +85,20 @@ export default function ComputersPage() {
   const [ownerOptions, setOwnerOptions] = useState([]);
   const [submittingRegister, setSubmittingRegister] = useState(false);
 
+  const [editComputer, setEditComputer] = useState(null);
+  const [editForm, setEditForm] = useState({
+    brand: '',
+    model: '',
+    computer_type: 'laptop',
+    owner_email: '',
+    owner_phone: '',
+    notes: '',
+  });
+  const [submittingEdit, setSubmittingEdit] = useState(false);
+  const [labelComputer, setLabelComputer] = useState(null);
+
   const [historyComputer, setHistoryComputer] = useState(null);
   const [historyMovements, setHistoryMovements] = useState([]);
-
-  // Exit email notifications state
-  const [notifications, setNotifications] = useState([]);
-  const [notifStatusFilter, setNotifStatusFilter] = useState('');
-  const [notifSearch, setNotifSearch] = useState('');
-  const [retryingId, setRetryingId] = useState(null);
 
   const fetchComputers = useCallback(
     async (
@@ -133,18 +137,6 @@ export default function ComputersPage() {
     setRecentMovements(data.movements || []);
   }, [canVerify]);
 
-  const fetchNotifications = useCallback(
-    async (statusVal = notifStatusFilter, searchVal = notifSearch) => {
-      const params = new URLSearchParams();
-      if (statusVal) params.set('status', statusVal);
-      if (searchVal.trim()) params.set('search', searchVal.trim());
-      const q = params.toString() ? `?${params.toString()}` : '';
-      const data = await apiRequest(`/api/notifications${q}`);
-      setNotifications(data.notifications || []);
-    },
-    [notifStatusFilter, notifSearch],
-  );
-
   const fetchOwnerOptions = useCallback(async (queryText) => {
     const params = new URLSearchParams({ per_page: '20' });
     if (queryText.trim()) {
@@ -159,7 +151,7 @@ export default function ComputersPage() {
 
     async function init() {
       try {
-        const requests = [apiRequest('/api/checkpoint/options'), apiRequest('/api/notifications')];
+        const requests = [apiRequest('/api/checkpoint/options')];
         if (canManage) requests.push(apiRequest('/api/computers?per_page=10'));
         if (canVerify) requests.push(apiRequest('/api/computer-verifications/recent'));
 
@@ -168,10 +160,8 @@ export default function ComputersPage() {
 
         let idx = 0;
         const cpData = results[idx++];
-        const notifData = results[idx++];
         const activeCps = cpData.checkpoints || [];
         setCheckpoints(activeCps);
-        setNotifications(notifData.notifications || []);
         if (activeCps.length > 0) {
           setSelectedCheckpointId(String(activeCps[0].id));
         }
@@ -300,7 +290,6 @@ export default function ComputersPage() {
       setFeedback({ type: 'success', text: `${data.message}${notifSummary}` });
       await Promise.all([
         fetchRecentMovements(),
-        fetchNotifications().catch(() => {}),
         fetchComputers().catch(() => {}),
         performSerialLookup(lookupResult.scanned_serial),
       ]);
@@ -320,6 +309,8 @@ export default function ComputersPage() {
       const payload = {
         owner_type: 'student',
         student_id: Number(regForm.student_id),
+        owner_email: regForm.owner_email.trim(),
+        owner_phone: regForm.owner_phone.trim() || null,
         serial_number: regForm.serial_number,
         brand: regForm.brand,
         model: regForm.model,
@@ -333,6 +324,8 @@ export default function ComputersPage() {
       setFeedback({ type: 'success', text: data.message });
       setRegForm({
         student_id: '',
+        owner_email: '',
+        owner_phone: '',
         serial_number: '',
         brand: '',
         model: '',
@@ -340,11 +333,55 @@ export default function ComputersPage() {
         notes: '',
       });
       setShowRegisterForm(false);
+      if (data.computer) {
+        setLabelComputer(data.computer);
+      }
       await fetchComputers();
     } catch (err) {
       setFeedback({ type: 'error', text: extractError(err) });
     } finally {
       setSubmittingRegister(false);
+    }
+  }
+
+  function openEditComputer(computer) {
+    setEditComputer(computer);
+    setEditForm({
+      brand: computer.brand || '',
+      model: computer.model || '',
+      computer_type: computer.computer_type || 'laptop',
+      owner_email: computer.owner_email || computer.owner?.email || '',
+      owner_phone: computer.owner_phone || computer.owner?.phone || '',
+      notes: computer.notes || '',
+    });
+    setFeedback({ type: '', text: '' });
+  }
+
+  async function handleUpdateComputer(event) {
+    event.preventDefault();
+    if (!editComputer || submittingEdit) return;
+    setSubmittingEdit(true);
+    setFeedback({ type: '', text: '' });
+
+    try {
+      const data = await apiRequest(`/api/computers/${editComputer.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          brand: editForm.brand,
+          model: editForm.model,
+          computer_type: editForm.computer_type,
+          owner_email: editForm.owner_email.trim(),
+          owner_phone: editForm.owner_phone.trim() || null,
+          notes: editForm.notes,
+        }),
+      });
+      setFeedback({ type: 'success', text: data.message });
+      setEditComputer(null);
+      await fetchComputers(searchTerm, statusFilter, computerMeta.current_page || 1);
+    } catch (err) {
+      setFeedback({ type: 'error', text: extractError(err) });
+    } finally {
+      setSubmittingEdit(false);
     }
   }
 
@@ -378,23 +415,6 @@ export default function ComputersPage() {
     }
   }
 
-  async function handleRetryNotification(item) {
-    setRetryingId(item.id);
-    setFeedback({ type: '', text: '' });
-    try {
-      const data = await apiRequest(`/api/notifications/${item.id}/retry`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      setFeedback({ type: 'success', text: data.message });
-      await fetchNotifications();
-    } catch (err) {
-      setFeedback({ type: 'error', text: extractError(err) });
-    } finally {
-      setRetryingId(null);
-    }
-  }
-
   const checklistReady = Boolean(lookupResult?.found && checkSerialMatches && checkOwnerMatches);
 
   return (
@@ -411,7 +431,7 @@ export default function ComputersPage() {
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              Computer Verification (Exit &amp; Return)
+              Computer Exit Verification
             </button>
           )}
           {canManage && (
@@ -427,20 +447,6 @@ export default function ComputersPage() {
               Registered Computers ({computerMeta.total || computers.length})
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('notifications');
-              fetchNotifications().catch(() => {});
-            }}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold cursor-pointer transition ${
-              activeTab === 'notifications'
-                ? 'bg-[#0f2942] text-white'
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            Exit Email Logs ({notifications.length})
-          </button>
         </div>
 
         {canManage && activeTab === 'registry' && (
@@ -472,10 +478,10 @@ export default function ComputersPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  IT Officer Computer Exit &amp; Return Verification
+                  IT Officer Computer Exit Verification
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Look up the computer serial number or registration code, compare the owner photo and physical serial, and record verified exits or returns.
+                  Look up the computer serial number or registration code, compare the owner photo and physical serial, and record verified exits.
                 </p>
               </div>
 
@@ -528,6 +534,16 @@ export default function ComputersPage() {
               >
                 {cameraOpen ? 'Stop Camera' : 'Use PC Camera'}
               </button>
+              <PhoneScannerModal
+                mode="computer_serial"
+                label="Computer Exit Verification"
+                onScan={(scannedSerial) => {
+                  if (!scannedSerial || lookingUpRef.current) return;
+                  setCameraOpen(false);
+                  setSerialQuery(scannedSerial);
+                  performSerialLookup(scannedSerial);
+                }}
+              />
             </form>
 
             {cameraOpen && (
@@ -659,15 +675,6 @@ export default function ComputersPage() {
 
                       <button
                         type="button"
-                        disabled={!checklistReady || submittingMovement || !selectedCheckpointId}
-                        onClick={() => handleRecordMovement('return', 'verified')}
-                        className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
-                      >
-                        Record Return
-                      </button>
-
-                      <button
-                        type="button"
                         disabled={submittingMovement || !selectedCheckpointId}
                         onClick={() => handleRecordMovement('exit', 'serial_mismatch')}
                         className="rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 px-4 py-2.5 text-sm font-semibold text-rose-800 cursor-pointer"
@@ -761,7 +768,7 @@ export default function ComputersPage() {
                 Register Student Computer
               </h3>
               <p className="text-xs text-slate-500">
-                Active serial numbers cannot be duplicated. Students must have an email address on file.
+                Active serial numbers cannot be duplicated. Owner email is pre-filled from the student record if available and receives automatic exit alerts.
               </p>
 
               <div className="grid gap-4 sm:grid-cols-2">
@@ -794,21 +801,54 @@ export default function ComputersPage() {
                   <select
                     required
                     value={regForm.student_id}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const match = ownerOptions.find((item) => String(item.id) === nextId);
                       setRegForm({
                         ...regForm,
-                        student_id: e.target.value,
-                      })
-                    }
+                        student_id: nextId,
+                        owner_email: match?.email || '',
+                        owner_phone: match?.phone || '',
+                      });
+                    }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
                     <option value="">Choose a student...</option>
                     {ownerOptions.map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.full_name} ({item.student_number}) — {item.email || 'NO EMAIL'}
+                        {item.full_name} ({item.student_number}) — {item.email || 'No email on file'}
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div>
+                  <label htmlFor="reg-owner-email" className="block text-xs font-semibold text-slate-600 mb-1">
+                    Owner Email (for exit alerts) *
+                  </label>
+                  <input
+                    id="reg-owner-email"
+                    type="email"
+                    required
+                    placeholder="student@wollo.edu.et"
+                    value={regForm.owner_email}
+                    onChange={(e) => setRegForm({ ...regForm, owner_email: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="reg-owner-phone" className="block text-xs font-semibold text-slate-600 mb-1">
+                    Owner Phone Number (optional)
+                  </label>
+                  <input
+                    id="reg-owner-phone"
+                    type="tel"
+                    placeholder="e.g. +251911223344"
+                    value={regForm.owner_phone}
+                    onChange={(e) => setRegForm({ ...regForm, owner_phone: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
                 </div>
 
                 <input
@@ -894,7 +934,7 @@ export default function ComputersPage() {
               </div>
 
               {historyMovements.length === 0 ? (
-                <p className="text-xs text-slate-500">No recorded exit or return movements yet.</p>
+                <p className="text-xs text-slate-500">No recorded exit movements yet.</p>
               ) : (
                 <div className="divide-y divide-slate-200 text-xs">
                   {historyMovements.map((m) => (
@@ -984,6 +1024,11 @@ export default function ComputersPage() {
                             <span className="block font-mono text-xs text-slate-500">
                               {c.owner?.identifier}
                             </span>
+                            {(c.owner_email || c.owner_phone) && (
+                              <span className="block text-[11px] text-slate-500">
+                                {[c.owner_email, c.owner_phone].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <span
@@ -1008,8 +1053,16 @@ export default function ComputersPage() {
                               label={`Actions for ${c.registration_code}`}
                               actions={[
                                 {
-                                  label: 'History',
+                                  label: 'Barcode Label',
                                   tone: 'primary',
+                                  onClick: () => setLabelComputer(c),
+                                },
+                                {
+                                  label: 'Edit',
+                                  onClick: () => openEditComputer(c),
+                                },
+                                {
+                                  label: 'History',
                                   onClick: () => openHistory(c),
                                 },
                                 {
@@ -1046,124 +1099,140 @@ export default function ComputersPage() {
         </div>
       )}
 
-      {activeTab === 'notifications' && (
-        <div className="rounded-xl bg-white border border-slate-200 shadow-xs overflow-hidden">
+      {editComputer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              fetchNotifications(notifStatusFilter, notifSearch).catch((err) =>
-                setFeedback({ type: 'error', text: extractError(err) }),
-              );
-            }}
-            className="p-4 border-b border-slate-200 flex flex-wrap gap-2"
+            onSubmit={handleUpdateComputer}
+            className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-xl p-6 space-y-4"
           >
-            <input
-              type="text"
-              value={notifSearch}
-              onChange={(e) => setNotifSearch(e.target.value)}
-              placeholder="Search by owner email, serial number, or registration code..."
-              className="flex-1 min-w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <select
-              value={notifStatusFilter}
-              onChange={(e) => {
-                const next = e.target.value;
-                setNotifStatusFilter(next);
-                fetchNotifications(next, notifSearch).catch((err) =>
-                  setFeedback({ type: 'error', text: extractError(err) }),
-                );
-              }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            >
-              <option value="">All Statuses</option>
-              <option value="sent">Sent</option>
-              <option value="pending">Pending (Queued)</option>
-              <option value="failed">Failed</option>
-              <option value="skipped">Skipped</option>
-            </select>
-            <button
-              type="submit"
-              className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] px-4 py-2 text-sm font-medium text-white cursor-pointer"
-            >
-              Filter
-            </button>
-          </form>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Computer: {editComputer.registration_code}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Serial: <span className="font-mono font-semibold text-slate-700">{editComputer.serial_number}</span> · Owner: {editComputer.owner?.full_name || '—'}
+              </p>
+            </div>
 
-          {notifications.length === 0 ? (
-            <div className="p-6 text-sm text-slate-500">
-              No exit email notifications recorded yet. Valid computer exits automatically trigger owner email alerts.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
-                  <tr>
-                    <th className="px-4 py-3">Recipient</th>
-                    <th className="px-4 py-3">Computer / Gate</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Timestamp</th>
-                    <th className="px-4 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {notifications.map((n) => (
-                    <tr key={n.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3">
-                        <span className="font-medium text-slate-900">{n.recipient_email}</span>
-                        <span className="block text-xs text-slate-500 capitalize">
-                          {n.recipient_type || 'owner'} · {n.attempts} attempt(s)
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="font-mono text-xs font-semibold text-slate-900">
-                          {n.computer?.serial_number || '—'} ({n.computer?.registration_code || '—'})
-                        </span>
-                        <span className="block text-xs text-slate-500">
-                          {n.checkpoint_name || '—'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                            n.status === 'sent'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : n.status === 'pending'
-                                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                : n.status === 'skipped'
-                                  ? 'bg-slate-100 text-slate-700 border-slate-200'
-                                  : 'bg-rose-50 text-rose-700 border-rose-200'
-                          }`}
-                        >
-                          {n.status}
-                        </span>
-                        {n.error_message && (
-                          <span className="block text-[11px] text-rose-600 mt-1 max-w-xs truncate">
-                            {n.error_message}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
-                        {formatDateTime(n.sent_at || n.last_attempted_at || n.created_at)}
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {n.status !== 'sent' && n.status !== 'skipped' && (
-                          <button
-                            type="button"
-                            disabled={retryingId === n.id}
-                            onClick={() => handleRetryNotification(n)}
-                            className="text-xs font-medium text-[#0f2942] hover:underline disabled:opacity-50 cursor-pointer"
-                          >
-                            {retryingId === n.id ? 'Retrying...' : 'Retry Email'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="edit-brand" className="block text-xs font-semibold text-slate-600 mb-1">
+                  Brand *
+                </label>
+                <input
+                  id="edit-brand"
+                  type="text"
+                  required
+                  value={editForm.brand}
+                  onChange={(e) => setEditForm({ ...editForm, brand: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-model" className="block text-xs font-semibold text-slate-600 mb-1">
+                  Model *
+                </label>
+                <input
+                  id="edit-model"
+                  type="text"
+                  required
+                  value={editForm.model}
+                  onChange={(e) => setEditForm({ ...editForm, model: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-type" className="block text-xs font-semibold text-slate-600 mb-1">
+                  Computer Type
+                </label>
+                <select
+                  id="edit-type"
+                  value={editForm.computer_type}
+                  onChange={(e) => setEditForm({ ...editForm, computer_type: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {allowedTypes.map((t) => (
+                    <option key={t} value={t}>
+                      {COMPUTER_TYPE_LABELS[t] || t}
+                    </option>
                   ))}
-                </tbody>
-              </table>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="edit-owner-email" className="block text-xs font-semibold text-slate-600 mb-1">
+                  Owner Email *
+                </label>
+                <input
+                  id="edit-owner-email"
+                  type="email"
+                  required
+                  value={editForm.owner_email}
+                  onChange={(e) => setEditForm({ ...editForm, owner_email: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="edit-owner-phone" className="block text-xs font-semibold text-slate-600 mb-1">
+                  Owner Phone Number (optional)
+                </label>
+                <input
+                  id="edit-owner-phone"
+                  type="tel"
+                  placeholder="e.g. +251911223344"
+                  value={editForm.owner_phone}
+                  onChange={(e) => setEditForm({ ...editForm, owner_phone: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="edit-notes" className="block text-xs font-semibold text-slate-600 mb-1">
+                  Notes (optional)
+                </label>
+                <input
+                  id="edit-notes"
+                  type="text"
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
-          )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={submittingEdit}
+                onClick={() => setEditComputer(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingEdit}
+                className="rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+              >
+                {submittingEdit ? 'Saving…' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
         </div>
+      )}
+
+      {labelComputer && (
+        <ComputerBarcodeModal
+          computer={labelComputer}
+          onClose={() => setLabelComputer(null)}
+        />
       )}
     </div>
   );
