@@ -86,6 +86,11 @@ export default function StaffManagementPage() {
     event.preventDefault();
     setFeedback({ type: '', text: '' });
 
+    if (createForm.password !== createForm.password_confirmation) {
+      setFeedback({ type: 'error', text: 'Password and confirmation do not match.' });
+      return;
+    }
+
     try {
       const data = await apiRequest('/api/users', {
         method: 'POST',
@@ -164,6 +169,11 @@ export default function StaffManagementPage() {
     event.preventDefault();
     setFeedback({ type: '', text: '' });
 
+    if (resetForm.password !== resetForm.password_confirmation) {
+      setFeedback({ type: 'error', text: 'New password and confirmation do not match.' });
+      return;
+    }
+
     try {
       const data = await apiRequest(`/api/users/${resetTarget.id}/reset-password`, {
         method: 'POST',
@@ -229,6 +239,8 @@ export default function StaffManagementPage() {
                 id="staff-create-name"
                 type="text"
                 required
+                minLength={2}
+                maxLength={255}
                 autoComplete="off"
                 placeholder="e.g. Biniyam Gebrie"
                 value={createForm.name}
@@ -245,6 +257,10 @@ export default function StaffManagementPage() {
                 id="staff-create-username"
                 type="text"
                 required
+                minLength={2}
+                maxLength={100}
+                pattern="[A-Za-z0-9_\-]+"
+                title="Letters, numbers, dashes (-), and underscores (_) only — no @ or spaces."
                 autoComplete="off"
                 placeholder="e.g. it_biniyam"
                 value={createForm.username}
@@ -264,6 +280,7 @@ export default function StaffManagementPage() {
                 id="staff-create-email"
                 type="email"
                 required
+                maxLength={255}
                 autoComplete="off"
                 placeholder="e.g. biniyam@wollogate.edu.et"
                 value={createForm.email}
@@ -299,6 +316,7 @@ export default function StaffManagementPage() {
               <input
                 id="staff-create-code"
                 type="text"
+                maxLength={100}
                 autoComplete="off"
                 placeholder="e.g. EMP-014"
                 value={createForm.employee_code}
@@ -313,7 +331,10 @@ export default function StaffManagementPage() {
               </label>
               <input
                 id="staff-create-phone"
-                type="text"
+                type="tel"
+                maxLength={25}
+                pattern="\+?[0-9][0-9\s\-\(\)]{6,19}"
+                title="Enter a valid phone number (7–20 digits, e.g. +251911223344 or 0911223344)."
                 autoComplete="off"
                 placeholder="e.g. 0911000000"
                 value={createForm.phone}
@@ -386,6 +407,9 @@ export default function StaffManagementPage() {
             <input
               type="text"
               required
+              minLength={2}
+              maxLength={255}
+              placeholder="Full Name"
               value={editForm.name}
               onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -393,6 +417,11 @@ export default function StaffManagementPage() {
             <input
               type="text"
               required
+              minLength={2}
+              maxLength={100}
+              pattern="[A-Za-z0-9_\-]+"
+              title="Letters, numbers, dashes (-), and underscores (_) only — no @ or spaces."
+              placeholder="Username (e.g. admin or it_abebe)"
               value={editForm.username}
               onChange={(e) => setEditForm({ ...editForm, username: e.target.value })}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -400,6 +429,8 @@ export default function StaffManagementPage() {
             <input
               type="email"
               required
+              maxLength={255}
+              placeholder="Email Address"
               value={editForm.email}
               onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -418,13 +449,17 @@ export default function StaffManagementPage() {
             </select>
             <input
               type="text"
+              maxLength={100}
               placeholder="Employee Code"
               value={editForm.employee_code}
               onChange={(e) => setEditForm({ ...editForm, employee_code: e.target.value })}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <input
-              type="text"
+              type="tel"
+              maxLength={25}
+              pattern="\+?[0-9][0-9\s\-\(\)]{6,19}"
+              title="Enter a valid phone number (7–20 digits, e.g. +251911223344 or 0911223344)."
               placeholder="Phone"
               value={editForm.phone}
               onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}

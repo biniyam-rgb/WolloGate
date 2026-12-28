@@ -92,7 +92,9 @@ export default function LoginPage() {
                 id="login-identifier"
                 type="text"
                 required
+                maxLength={255}
                 autoComplete="username"
+                placeholder="e.g. admin or admin@wollogate.edu.et"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-base text-slate-900 focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15"
@@ -110,7 +112,9 @@ export default function LoginPage() {
                 <PasswordInput
                   id="login-password"
                   required
+                  maxLength={255}
                   autoComplete="current-password"
+                  placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 pl-4 py-3 text-base text-slate-900 focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15"

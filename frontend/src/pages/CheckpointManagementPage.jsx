@@ -189,6 +189,10 @@ export default function CheckpointManagementPage() {
             <input
               type="text"
               required
+              minLength={2}
+              maxLength={64}
+              pattern="[A-Za-z0-9_\-]+"
+              title="Use letters, numbers, dashes (-), or underscores (_) only."
               placeholder="Checkpoint Code (e.g. MAIN-GATE)"
               value={createCheckpointForm.code}
               onChange={(e) =>
@@ -199,6 +203,8 @@ export default function CheckpointManagementPage() {
             <input
               type="text"
               required
+              minLength={2}
+              maxLength={255}
               placeholder="Checkpoint Name (e.g. Main Gate)"
               value={createCheckpointForm.name}
               onChange={(e) =>
@@ -208,6 +214,7 @@ export default function CheckpointManagementPage() {
             />
             <input
               type="text"
+              maxLength={255}
               placeholder="Location (e.g. Main Campus Entrance)"
               value={createCheckpointForm.location}
               onChange={(e) =>
@@ -233,6 +240,7 @@ export default function CheckpointManagementPage() {
             </select>
             <input
               type="text"
+              maxLength={1000}
               placeholder="Notes (optional)"
               value={createCheckpointForm.notes}
               onChange={(e) =>
@@ -271,6 +279,11 @@ export default function CheckpointManagementPage() {
             <input
               type="text"
               required
+              minLength={2}
+              maxLength={64}
+              pattern="[A-Za-z0-9_\-]+"
+              title="Use letters, numbers, dashes (-), or underscores (_) only."
+              placeholder="Checkpoint Code (e.g. MAIN-GATE)"
               value={editCheckpointForm.code}
               onChange={(e) =>
                 setEditCheckpointForm({ ...editCheckpointForm, code: e.target.value })
@@ -280,6 +293,9 @@ export default function CheckpointManagementPage() {
             <input
               type="text"
               required
+              minLength={2}
+              maxLength={255}
+              placeholder="Checkpoint Name (e.g. Main Gate)"
               value={editCheckpointForm.name}
               onChange={(e) =>
                 setEditCheckpointForm({ ...editCheckpointForm, name: e.target.value })
@@ -288,6 +304,7 @@ export default function CheckpointManagementPage() {
             />
             <input
               type="text"
+              maxLength={255}
               placeholder="Location"
               value={editCheckpointForm.location}
               onChange={(e) =>
@@ -310,6 +327,7 @@ export default function CheckpointManagementPage() {
             </select>
             <input
               type="text"
+              maxLength={1000}
               placeholder="Notes"
               value={editCheckpointForm.notes}
               onChange={(e) =>

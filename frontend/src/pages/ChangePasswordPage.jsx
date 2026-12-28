@@ -109,6 +109,12 @@ export default function ChangePasswordPage() {
   async function handlePasswordSubmit(event) {
     event.preventDefault();
     setPasswordFeedback({ type: '', text: '' });
+
+    if (password !== passwordConfirmation) {
+      setPasswordFeedback({ type: 'error', text: 'New password and confirmation do not match.' });
+      return;
+    }
+
     setSubmittingPassword(true);
 
     try {
@@ -226,6 +232,9 @@ export default function ChangePasswordPage() {
                 id="profile-name"
                 type="text"
                 required
+                minLength={2}
+                maxLength={255}
+                placeholder="e.g. Abebe Kebede"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15"
@@ -238,7 +247,10 @@ export default function ChangePasswordPage() {
               </label>
               <input
                 id="profile-phone"
-                type="text"
+                type="tel"
+                maxLength={25}
+                pattern="\+?[0-9][0-9\s\-\(\)]{6,19}"
+                title="Enter a valid phone number (7–20 digits, e.g. +251911223344 or 0911223344)."
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="e.g. +251911000000"
@@ -306,6 +318,7 @@ export default function ChangePasswordPage() {
             </label>
             <PasswordInput
               required
+              placeholder="Enter current password"
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -319,6 +332,7 @@ export default function ChangePasswordPage() {
             <PasswordInput
               required
               minLength={8}
+              placeholder="Enter new password (min 8 chars)"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -332,6 +346,7 @@ export default function ChangePasswordPage() {
             <PasswordInput
               required
               minLength={8}
+              placeholder="Repeat new password"
               value={passwordConfirmation}
               onChange={(e) => setPasswordConfirmation(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
