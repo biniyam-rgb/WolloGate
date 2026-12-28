@@ -297,6 +297,7 @@ export default function StudentsPage() {
                 <input
                   type="text"
                   required
+                  placeholder="Student Number *"
                   value={editStudentForm.student_number}
                   onChange={(e) =>
                     setEditStudentForm({ ...editStudentForm, student_number: e.target.value })
@@ -306,6 +307,7 @@ export default function StudentsPage() {
                 <input
                   type="text"
                   required
+                  placeholder="Full Name *"
                   value={editStudentForm.full_name}
                   onChange={(e) =>
                     setEditStudentForm({ ...editStudentForm, full_name: e.target.value })

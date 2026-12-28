@@ -429,7 +429,14 @@ export default function SettingsPage() {
                                     ? 20
                                     : undefined
                             }
-                            placeholder={s.key === 'max_computers_per_owner' ? 'Unlimited (blank)' : ''}
+                            placeholder={
+                              {
+                                max_computers_per_owner: 'Unlimited (blank)',
+                                curfew_max_late_minutes: 'e.g. 120',
+                                curfew_repeat_window_days: 'e.g. 30',
+                                curfew_repeat_alert_threshold: 'e.g. 2',
+                              }[s.key] || 'Enter value'
+                            }
                             value={values[s.key] ?? ''}
                             onChange={(e) => setValue(s.key, e.target.value)}
                             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-800 disabled:bg-slate-100 disabled:cursor-not-allowed"
