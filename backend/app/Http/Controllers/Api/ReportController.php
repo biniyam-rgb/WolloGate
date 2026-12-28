@@ -7,6 +7,8 @@ use App\Models\Checkpoint;
 use App\Models\Computer;
 use App\Models\ComputerMovement;
 use App\Models\StudentVerification;
+use App\Services\AuditLogger;
+use App\Services\CurfewPolicyService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -45,6 +47,11 @@ class ReportController extends Controller
                 'method' => $v->method,
                 'direction' => $v->direction,
                 'result' => $v->result,
+                'is_late_entry' => (bool) $v->is_late_entry,
+                'is_curfew_blocked' => (bool) $v->is_curfew_blocked,
+                'minutes_late' => $v->minutes_late,
+                'late_offense_number' => $v->late_offense_number,
+                'late_penalty_status' => $v->late_penalty_status,
                 'reason' => $v->denial_or_warning_reason,
                 'notes' => $v->notes,
             ]);
@@ -60,13 +67,127 @@ class ReportController extends Controller
         ]);
     }
 
+    public function lateEntries(Request $request, CurfewPolicyService $curfewPolicy): JsonResponse
+    {
+        $policy = $curfewPolicy->getPolicy();
+        $threshold = (int) $policy['repeat_alert_threshold'];
+        $query = $this->buildLateEntriesQuery($request, $threshold);
+
+        $baseQuery = StudentVerification::query()->where(function ($q): void {
+            $q->where('is_late_entry', true)
+                ->orWhere('is_curfew_blocked', true);
+        });
+
+        $total = (clone $query)->count();
+        $pendingReview = (clone $baseQuery)->where('is_late_entry', true)->where('late_penalty_status', 'pending_review')->count();
+        $hardBlocked = (clone $baseQuery)->where('is_curfew_blocked', true)->count();
+        $repeatOffenders = (clone $baseQuery)->where('late_offense_number', '>=', $threshold)->count();
+
+        $rows = $query
+            ->orderByDesc('verified_at')
+            ->orderByDesc('id')
+            ->limit(200)
+            ->get()
+            ->map(fn (StudentVerification $v) => [
+                'id' => $v->id,
+                'verified_at' => $v->verified_at?->toIso8601String(),
+                'student_id' => $v->student_id,
+                'student_number' => $v->student?->student_number ?? $v->extracted_student_number ?? $v->scanned_value,
+                'student_name' => $v->student?->full_name ?? 'Unknown',
+                'department' => $v->student?->department,
+                'checkpoint' => $v->checkpoint ? [
+                    'id' => $v->checkpoint->id,
+                    'code' => $v->checkpoint->code,
+                    'name' => $v->checkpoint->name,
+                ] : null,
+                'result' => $v->result,
+                'is_late_entry' => (bool) $v->is_late_entry,
+                'is_curfew_blocked' => (bool) $v->is_curfew_blocked,
+                'minutes_late' => (int) ($v->minutes_late ?? 0),
+                'minutes_late_label' => $curfewPolicy->formatDuration((int) ($v->minutes_late ?? 0)),
+                'late_reason' => $v->late_reason,
+                'late_offense_number' => (int) ($v->late_offense_number ?? 1),
+                'is_repeated_offender' => (int) ($v->late_offense_number ?? 0) >= $threshold,
+                'late_penalty_status' => $v->late_penalty_status ?? ($v->is_curfew_blocked ? 'blocked_denied' : 'pending_review'),
+                'late_review_note' => $v->late_review_note,
+                'reviewed_by' => $v->lateReviewer ? [
+                    'id' => $v->lateReviewer->id,
+                    'name' => $v->lateReviewer->name,
+                ] : null,
+                'late_reviewed_at' => $v->late_reviewed_at?->toIso8601String(),
+                'denial_or_warning_reason' => $v->denial_or_warning_reason,
+                'notes' => $v->notes,
+            ]);
+
+        return response()->json([
+            'rows' => $rows,
+            'summary' => [
+                'total' => $total,
+                'pending_review' => $pendingReview,
+                'hard_blocked' => $hardBlocked,
+                'repeat_offenders' => $repeatOffenders,
+            ],
+            'policy' => $policy,
+            'checkpoints' => $this->checkpointFilterOptions(),
+        ]);
+    }
+
+    public function reviewLateEntry(Request $request, StudentVerification $verification): JsonResponse
+    {
+        if (! $verification->is_late_entry && ! $verification->is_curfew_blocked) {
+            return response()->json([
+                'message' => 'This verification record is not flagged as a late or curfew-blocked entry.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'late_penalty_status' => [
+                'required',
+                Rule::in(['pending_review', 'warning_issued', 'excused', 'action_taken', 'blocked_denied']),
+            ],
+            'late_review_note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $oldValues = [
+            'late_penalty_status' => $verification->late_penalty_status,
+            'late_review_note' => $verification->late_review_note,
+        ];
+
+        $actor = $request->user();
+        $verification->forceFill([
+            'late_penalty_status' => $validated['late_penalty_status'],
+            'late_review_note' => isset($validated['late_review_note']) ? trim((string) $validated['late_review_note']) ?: null : null,
+            'late_reviewed_by' => $actor->id,
+            'late_reviewed_at' => now(),
+        ])->save();
+
+        AuditLogger::log(
+            action: 'late_entry.reviewed',
+            request: $request,
+            userId: $actor->id,
+            checkpointId: $verification->checkpoint_id,
+            auditable: $verification,
+            oldValues: $oldValues,
+            newValues: [
+                'late_penalty_status' => $verification->late_penalty_status,
+                'late_review_note' => $verification->late_review_note,
+            ],
+        );
+
+        return response()->json([
+            'message' => 'Late entry review saved successfully.',
+            'late_penalty_status' => $verification->late_penalty_status,
+            'late_review_note' => $verification->late_review_note,
+            'late_reviewed_at' => $verification->late_reviewed_at?->toIso8601String(),
+        ]);
+    }
+
     public function computerMovements(Request $request): JsonResponse
     {
         $query = $this->buildComputerMovementsQuery($request);
 
         $total = (clone $query)->count();
-        $exitCount = (clone $query)->where('movement_type', 'exit')->where('is_valid_movement', true)->count();
-        $returnCount = (clone $query)->where('movement_type', 'return')->where('is_valid_movement', true)->count();
+        $exitCount = (clone $query)->where('is_valid_movement', true)->count();
         $flaggedCount = (clone $query)->where('is_valid_movement', false)->count();
 
         $rows = $query
@@ -99,7 +220,6 @@ class ReportController extends Controller
             'summary' => [
                 'total' => $total,
                 'exits' => $exitCount,
-                'returns' => $returnCount,
                 'flagged' => $flaggedCount,
             ],
             'checkpoints' => $this->checkpointFilterOptions(),
@@ -154,14 +274,14 @@ class ReportController extends Controller
     public function export(Request $request): BinaryFileResponse|JsonResponse
     {
         $validated = $request->validate([
-            'report' => ['required', Rule::in(['student_entries', 'computer_movements', 'computer_registrations'])],
+            'report' => ['required', Rule::in(['student_entries', 'late_entries', 'computer_movements', 'computer_registrations'])],
             'format' => ['sometimes', Rule::in(['xlsx', 'csv'])],
         ]);
 
         $report = $validated['report'];
         $format = $validated['format'] ?? 'xlsx';
 
-        if ($report === 'student_entries' && ! $request->user()->hasPermission('reports.view_all')) {
+        if (in_array($report, ['student_entries', 'late_entries'], true) && ! $request->user()->hasPermission('reports.view_all')) {
             return response()->json([
                 'message' => 'You do not have permission to export student entry reports.',
             ], 403);
@@ -210,6 +330,31 @@ class ReportController extends Controller
             ])->all();
 
             return [$headers, $rows, 'wologate_student_entries'];
+        }
+
+        if ($report === 'late_entries') {
+            $threshold = (int) app(CurfewPolicyService::class)->getPolicy()['repeat_alert_threshold'];
+            $records = $this->buildLateEntriesQuery($request, $threshold)
+                ->orderByDesc('verified_at')
+                ->limit(1000)
+                ->get();
+
+            $headers = ['ID', 'Verified At', 'Student Number', 'Student Name', 'Checkpoint', 'Outcome', 'Minutes Late', 'Offense #', 'Late Reason', 'Review Status', 'Admin Note'];
+            $rows = $records->map(fn (StudentVerification $v) => [
+                $v->id,
+                $v->verified_at?->toDateTimeString() ?? '',
+                $v->student?->student_number ?? $v->extracted_student_number ?? $v->scanned_value,
+                $v->student?->full_name ?? 'Unknown',
+                $v->checkpoint ? "{$v->checkpoint->name} ({$v->checkpoint->code})" : '',
+                $v->is_curfew_blocked ? 'Hard-Blocked' : 'Late Entry Allowed',
+                $v->minutes_late ?? 0,
+                $v->late_offense_number ?? 1,
+                $v->late_reason ?? '',
+                $v->late_penalty_status ?? '',
+                $v->late_review_note ?? '',
+            ])->all();
+
+            return [$headers, $rows, 'wologate_late_entries'];
         }
 
         if ($report === 'computer_movements') {
@@ -294,9 +439,54 @@ class ReportController extends Controller
         return $query;
     }
 
+    private function buildLateEntriesQuery(Request $request, int $repeatThreshold): Builder
+    {
+        $query = StudentVerification::query()
+            ->with([
+                'student:id,student_number,full_name,department',
+                'checkpoint:id,code,name',
+                'lateReviewer:id,name',
+            ])
+            ->where(function ($q): void {
+                $q->where('is_late_entry', true)
+                    ->orWhere('is_curfew_blocked', true);
+            });
+
+        if ($request->filled('checkpoint_id')) {
+            $query->where('checkpoint_id', (int) $request->query('checkpoint_id'));
+        }
+        if ($status = trim((string) $request->query('status', ''))) {
+            $query->where('late_penalty_status', $status);
+        }
+        if ($filter = trim((string) $request->query('filter', ''))) {
+            if ($filter === 'late_allowed') {
+                $query->where('is_late_entry', true);
+            } elseif ($filter === 'curfew_blocked') {
+                $query->where('is_curfew_blocked', true);
+            } elseif ($filter === 'repeat_offenders') {
+                $query->where('late_offense_number', '>=', $repeatThreshold);
+            }
+        }
+        if ($search = trim((string) $request->query('search', ''))) {
+            $query->where(function ($q) use ($search): void {
+                $q->where('scanned_value', 'like', "%{$search}%")
+                    ->orWhere('extracted_student_number', 'like', "%{$search}%")
+                    ->orWhere('late_reason', 'like', "%{$search}%")
+                    ->orWhereHas('student', function ($sq) use ($search): void {
+                        $sq->where('student_number', 'like', "%{$search}%")
+                            ->orWhere('full_name', 'like', "%{$search}%");
+                    });
+            });
+        }
+        $this->applyDateRange($query, 'verified_at', $request);
+
+        return $query;
+    }
+
     private function buildComputerMovementsQuery(Request $request): Builder
     {
         $query = ComputerMovement::query()
+            ->where('movement_type', 'exit')
             ->with([
                 'computer:id,registration_code,serial_number,brand,model',
                 'student:id,student_number,full_name',
@@ -307,9 +497,6 @@ class ReportController extends Controller
 
         if ($request->filled('checkpoint_id')) {
             $query->where('checkpoint_id', (int) $request->query('checkpoint_id'));
-        }
-        if ($type = trim((string) $request->query('movement_type', ''))) {
-            $query->where('movement_type', $type);
         }
         if ($result = trim((string) $request->query('verification_result', ''))) {
             $query->where('verification_result', $result);

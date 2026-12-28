@@ -20,6 +20,8 @@ class DashboardController extends Controller
 {
     public function summary(Request $request): JsonResponse
     {
+        $isFullDashboard = (bool) $request->user()?->hasPermission('dashboard.full');
+
         $range = in_array($request->query('range'), ['today', '7d', '30d'], true)
             ? (string) $request->query('range')
             : 'today';
@@ -60,37 +62,67 @@ class DashboardController extends Controller
         $prevStartDb = $prevStart->copy()->timezone($dbTz);
         $prevEndDb = $prevEnd->copy()->timezone($dbTz);
 
-        $verificationsQuery = StudentVerification::query()
-            ->when($checkpointId, fn ($q) => $q->where('checkpoint_id', $checkpointId));
+        $scopedVerifications = collect();
+        $entriesAllowedToday = 0;
+        $entriesDeniedToday = 0;
+        $prevAllowedCount = 0;
+        $prevDeniedCount = 0;
+        $periodAllowedCount = 0;
+        $periodDeniedCount = 0;
+        $pendingLateReviews = 0;
+        $curfewBlockedToday = 0;
+        $officialStudentsCount = 0;
+        $missingStudentPhotos = 0;
+        $lastImport = null;
 
-        $entriesAllowedToday = (clone $verificationsQuery)
-            ->where('result', 'entry_allowed')
-            ->where('verified_at', '>=', $todayStartDb)
-            ->count();
+        if ($isFullDashboard) {
+            $verificationsQuery = StudentVerification::query()
+                ->when($checkpointId, fn ($q) => $q->where('checkpoint_id', $checkpointId));
 
-        $entriesDeniedToday = (clone $verificationsQuery)
-            ->where('result', 'entry_denied')
-            ->where('verified_at', '>=', $todayStartDb)
-            ->count();
+            $entriesAllowedToday = (clone $verificationsQuery)
+                ->where('result', 'entry_allowed')
+                ->where('verified_at', '>=', $todayStartDb)
+                ->count();
 
-        $periodVerifications = (clone $verificationsQuery)
-            ->whereBetween('verified_at', [$periodStartDb, $nowDb])
-            ->get(['checkpoint_id', 'result', 'verified_at']);
+            $entriesDeniedToday = (clone $verificationsQuery)
+                ->where('result', 'entry_denied')
+                ->where('verified_at', '>=', $todayStartDb)
+                ->count();
 
-        $prevAllowedCount = (clone $verificationsQuery)
-            ->where('result', 'entry_allowed')
-            ->whereBetween('verified_at', [$prevStartDb, $prevEndDb])
-            ->count();
+            $periodVerifications = (clone $verificationsQuery)
+                ->whereBetween('verified_at', [$periodStartDb, $nowDb])
+                ->get(['checkpoint_id', 'result', 'verified_at']);
 
-        $prevDeniedCount = (clone $verificationsQuery)
-            ->where('result', 'entry_denied')
-            ->whereBetween('verified_at', [$prevStartDb, $prevEndDb])
-            ->count();
+            $prevAllowedCount = (clone $verificationsQuery)
+                ->where('result', 'entry_allowed')
+                ->whereBetween('verified_at', [$prevStartDb, $prevEndDb])
+                ->count();
 
-        $periodAllowedCount = $periodVerifications->where('result', 'entry_allowed')->count();
-        $periodDeniedCount = $periodVerifications->where('result', 'entry_denied')->count();
+            $prevDeniedCount = (clone $verificationsQuery)
+                ->where('result', 'entry_denied')
+                ->whereBetween('verified_at', [$prevStartDb, $prevEndDb])
+                ->count();
+
+            $periodAllowedCount = $periodVerifications->where('result', 'entry_allowed')->count();
+            $periodDeniedCount = $periodVerifications->where('result', 'entry_denied')->count();
+            $scopedVerifications = $periodVerifications;
+
+            $pendingLateReviews = StudentVerification::where('is_late_entry', true)
+                ->where('late_penalty_status', 'pending_review')
+                ->count();
+            $curfewBlockedToday = (clone $verificationsQuery)
+                ->where('is_curfew_blocked', true)
+                ->where('verified_at', '>=', $todayStartDb)
+                ->count();
+            $officialStudentsCount = Student::where('is_temporary', false)->count();
+            $missingStudentPhotos = Student::where('is_temporary', false)->whereNull('photo_path')->count();
+            $lastImport = DataImport::whereIn('status', ['completed', 'completed_with_errors'])
+                ->latest('completed_at')
+                ->first();
+        }
 
         $movementsQuery = ComputerMovement::query()
+            ->where('movement_type', 'exit')
             ->when($checkpointId, fn ($q) => $q->where('checkpoint_id', $checkpointId));
 
         $periodMovements = (clone $movementsQuery)
@@ -101,9 +133,8 @@ class DashboardController extends Controller
             ->whereBetween('movement_time', [$prevStartDb, $prevEndDb])
             ->count();
 
-        $periodExits = $periodMovements->where('movement_type', 'exit')->count();
-        $periodReturns = $periodMovements->where('movement_type', 'return')->count();
-        $periodMovementsTotal = $periodMovements->count();
+        $periodExits = $periodMovements->count();
+        $periodMovementsTotal = $periodExits;
 
         // Registered computers donut breakdown (campus-wide inventory)
         $totalComputers = Computer::count();
@@ -124,12 +155,12 @@ class DashboardController extends Controller
             $range,
             $now,
             $periodStart,
-            $periodVerifications,
+            $scopedVerifications,
             $periodMovements,
             $tz
         );
 
-        // Last 7 days computer exits vs returns grouped bar chart
+        // Last 7 days computer exits bar chart
         $sevenDayStart = $now->copy()->subDays(6)->startOfDay();
         $sevenDayMovements = (clone $movementsQuery)
             ->whereBetween('movement_time', [$sevenDayStart->copy()->timezone($dbTz), $nowDb])
@@ -148,41 +179,39 @@ class DashboardController extends Controller
 
         $checkpointActivity = $this->buildCheckpointActivity(
             $allCheckpoints,
-            $periodVerifications,
+            $scopedVerifications,
             $periodMovements,
             $checkpointId
         );
 
-        $peakHourWindow = $this->computePeakHourWindow($periodVerifications, $periodMovements, $tz);
+        $peakHourWindow = $this->computePeakHourWindow($scopedVerifications, $periodMovements, $tz);
 
         // Operational / System health counts
         $failedNotifications = NotificationLog::where('status', 'failed')->count();
         $pendingNotifications = NotificationLog::where('status', 'pending')->count();
-        $officialStudentsCount = Student::where('is_temporary', false)->count();
-        $missingStudentPhotos = Student::where('is_temporary', false)->whereNull('photo_path')->count();
-        $lastImport = DataImport::whereIn('status', ['completed', 'completed_with_errors'])
-            ->latest('completed_at')
-            ->first();
         $activeCheckpoints = $allCheckpoints->where('is_active', true)->count();
 
         // Recent activity list (filtered by checkpoint when selected)
-        $recentStudentVerifications = (clone $verificationsQuery)
-            ->with(['student:id,student_number,full_name', 'checkpoint:id,code,name'])
-            ->orderByDesc('verified_at')
-            ->orderByDesc('id')
-            ->limit(6)
-            ->get()
-            ->map(fn (StudentVerification $item) => [
-                'id' => 'sv-'.$item->id,
-                'time' => $item->verified_at?->toIso8601String(),
-                'checkpoint_code' => $item->checkpoint?->code ?? '—',
-                'checkpoint_name' => $item->checkpoint?->name ?? '—',
-                'subject' => $item->student?->student_number ?? $item->extracted_student_number ?? $item->scanned_value,
-                'subject_name' => $item->student?->full_name,
-                'action' => $item->method === 'manual_search' ? 'Entry search' : 'Entry scan',
-                'result' => $item->result === 'entry_allowed' ? 'Allowed' : 'Rejected',
-                'tone' => $item->result === 'entry_allowed' ? 'success' : 'danger',
-            ]);
+        $recentStudentVerifications = $isFullDashboard
+            ? StudentVerification::query()
+                ->when($checkpointId, fn ($q) => $q->where('checkpoint_id', $checkpointId))
+                ->with(['student:id,student_number,full_name', 'checkpoint:id,code,name'])
+                ->orderByDesc('verified_at')
+                ->orderByDesc('id')
+                ->limit(6)
+                ->get()
+                ->map(fn (StudentVerification $item) => [
+                    'id' => 'sv-'.$item->id,
+                    'time' => $item->verified_at?->toIso8601String(),
+                    'checkpoint_code' => $item->checkpoint?->code ?? '—',
+                    'checkpoint_name' => $item->checkpoint?->name ?? '—',
+                    'subject' => $item->student?->student_number ?? $item->extracted_student_number ?? $item->scanned_value,
+                    'subject_name' => $item->student?->full_name,
+                    'action' => $item->method === 'manual_search' ? 'Entry search' : 'Entry scan',
+                    'result' => $item->result === 'entry_allowed' ? 'Allowed' : 'Rejected',
+                    'tone' => $item->result === 'entry_allowed' ? 'success' : 'danger',
+                ])
+            : collect();
 
         $recentComputerMovements = (clone $movementsQuery)
             ->with(['computer:id,registration_code,serial_number', 'checkpoint:id,code,name', 'officer:id,name'])
@@ -197,7 +226,7 @@ class DashboardController extends Controller
                 'checkpoint_name' => $item->checkpoint?->name ?? '—',
                 'subject' => $item->scanned_serial,
                 'subject_name' => $item->computer?->registration_code,
-                'action' => $item->movement_type === 'exit' ? 'Computer exit' : 'Computer return',
+                'action' => 'Computer exit',
                 'result' => $item->verification_result === 'verified' ? 'Verified' : ucfirst(str_replace('_', ' ', $item->verification_result)),
                 'tone' => $item->is_valid_movement ? 'success' : 'warning',
             ]);
@@ -208,59 +237,94 @@ class DashboardController extends Controller
             ->take(8)
             ->values();
 
-        $systemHealth = [
-            [
-                'id' => 'student-import',
-                'label' => 'Student data import',
-                'value' => $lastImport?->completed_at?->copy()->timezone($tz)->format('d M Y') ?? 'No imports yet',
-                'status' => $lastImport ? 'ok' : 'warning',
-                'to' => '/imports',
-            ],
-            [
-                'id' => 'exit-email',
-                'label' => 'Exit email service',
-                'value' => $failedNotifications > 0
-                    ? "{$failedNotifications} failed"
-                    : ($pendingNotifications > 0 ? "{$pendingNotifications} queued" : 'Healthy'),
-                'status' => $failedNotifications > 0 ? 'warning' : 'ok',
-                'to' => '/computers',
-            ],
-            [
-                'id' => 'active-checkpoints',
-                'label' => 'Active checkpoints',
-                'value' => $activeCheckpoints > 0 ? "{$activeCheckpoints} active" : 'None active',
-                'status' => $activeCheckpoints > 0 ? 'ok' : 'danger',
-                'to' => '/checkpoints',
-            ],
-            [
-                'id' => 'student-photos',
-                'label' => 'Student photos',
-                'value' => $officialStudentsCount === 0
-                    ? 'No students yet'
-                    : ($missingStudentPhotos > 0 ? "{$missingStudentPhotos} missing" : 'All complete'),
-                'status' => $officialStudentsCount > 0 && $missingStudentPhotos === 0 ? 'ok' : 'warning',
-                'to' => '/students',
-            ],
-        ];
+        $systemHealth = $isFullDashboard
+            ? [
+                [
+                    'id' => 'student-import',
+                    'label' => 'Student data import',
+                    'value' => $lastImport?->completed_at?->copy()->timezone($tz)->format('d M Y') ?? 'No imports yet',
+                    'status' => $lastImport ? 'ok' : 'warning',
+                    'to' => '/imports',
+                ],
+                [
+                    'id' => 'exit-email',
+                    'label' => 'Exit email service',
+                    'value' => $failedNotifications > 0
+                        ? "{$failedNotifications} failed"
+                        : ($pendingNotifications > 0 ? "{$pendingNotifications} queued" : 'Healthy'),
+                    'status' => $failedNotifications > 0 ? 'warning' : 'ok',
+                    'to' => null,
+                ],
+                [
+                    'id' => 'active-checkpoints',
+                    'label' => 'Active checkpoints',
+                    'value' => $activeCheckpoints > 0 ? "{$activeCheckpoints} active" : 'None active',
+                    'status' => $activeCheckpoints > 0 ? 'ok' : 'danger',
+                    'to' => '/checkpoints',
+                ],
+                [
+                    'id' => 'student-photos',
+                    'label' => 'Student photos',
+                    'value' => $officialStudentsCount === 0
+                        ? 'No students yet'
+                        : ($missingStudentPhotos > 0 ? "{$missingStudentPhotos} missing" : 'All complete'),
+                    'status' => $officialStudentsCount > 0 && $missingStudentPhotos === 0 ? 'ok' : 'warning',
+                    'to' => '/students',
+                ],
+            ]
+            : [
+                [
+                    'id' => 'exit-email',
+                    'label' => 'Exit email service',
+                    'value' => $failedNotifications > 0
+                        ? "{$failedNotifications} failed"
+                        : ($pendingNotifications > 0 ? "{$pendingNotifications} queued" : 'Healthy'),
+                    'status' => $failedNotifications > 0 ? 'warning' : 'ok',
+                    'to' => null,
+                ],
+                [
+                    'id' => 'active-checkpoints',
+                    'label' => 'Active checkpoints',
+                    'value' => $activeCheckpoints > 0 ? "{$activeCheckpoints} active" : 'None active',
+                    'status' => $activeCheckpoints > 0 ? 'ok' : 'danger',
+                    'to' => null,
+                ],
+            ];
 
         $needsAttention = [];
+        if ($isFullDashboard && $curfewBlockedToday > 0) {
+            $needsAttention[] = [
+                'id' => 'curfew-blocked-today',
+                'label' => "{$curfewBlockedToday} entry attempt(s) blocked today (exceeded curfew limit)",
+                'to' => '/reports?tab=late_entries',
+                'tone' => 'danger',
+            ];
+        }
+        if ($isFullDashboard && $pendingLateReviews > 0) {
+            $needsAttention[] = [
+                'id' => 'pending-late-reviews',
+                'label' => "{$pendingLateReviews} late student entry record(s) awaiting Admin review",
+                'to' => '/reports?tab=late_entries',
+                'tone' => 'warning',
+            ];
+        }
         if ($failedNotifications > 0) {
             $needsAttention[] = [
                 'id' => 'failed-notifications',
                 'label' => "{$failedNotifications} exit email notification(s) failed",
-                'to' => '/computers',
+                'to' => null,
                 'tone' => 'danger',
             ];
         }
         if ($pendingNotifications > 0) {
             $needsAttention[] = [
                 'id' => 'pending-notifications',
-                'label' => "{$pendingNotifications} exit email notification(s) queued in jobs",
-                'to' => '/computers',
+                'label' => "{$pendingNotifications} exit email notification(s) queued in jobs (run php artisan queue:work)",
+                'to' => null,
                 'tone' => 'warning',
             ];
         }
-        if ($activeCheckpoints === 0) {
+        if ($isFullDashboard && $activeCheckpoints === 0) {
             $needsAttention[] = [
                 'id' => 'no-checkpoints',
                 'label' => 'No active checkpoints configured',
@@ -268,23 +332,74 @@ class DashboardController extends Controller
                 'tone' => 'danger',
             ];
         }
-        if ($lastImport) {
-            $needsAttention[] = [
-                'id' => 'last-import',
-                'label' => 'Last student import: '.$lastImport->completed_at?->copy()->timezone($tz)->format('d M Y H:i'),
-                'to' => '/imports',
-                'tone' => 'neutral',
+        if ($isFullDashboard) {
+            if ($lastImport) {
+                $needsAttention[] = [
+                    'id' => 'last-import',
+                    'label' => 'Last student import: '.$lastImport->completed_at?->copy()->timezone($tz)->format('d M Y H:i'),
+                    'to' => '/imports',
+                    'tone' => 'neutral',
+                ];
+            } else {
+                $needsAttention[] = [
+                    'id' => 'no-import',
+                    'label' => 'No completed student Excel import yet',
+                    'to' => '/imports',
+                    'tone' => 'neutral',
+                ];
+            }
+        }
+
+        $kpis = [
+            'computers_outside' => $computersOutside,
+            'active_computers' => $activeComputers->count(),
+            'active_checkpoints' => $activeCheckpoints,
+            'failed_notifications' => $failedNotifications,
+            'computer_movements' => [
+                'value' => $periodMovementsTotal,
+                'exits' => $periodExits,
+                'previous' => $prevMovementsCount,
+                'delta' => $periodMovementsTotal - $prevMovementsCount,
+                'delta_label' => $this->formatCountDelta($periodMovementsTotal, $prevMovementsCount),
+                'comparison_label' => $comparisonLabel,
+                'sparkline' => $sparkMovements,
+            ],
+            'computers_outside_summary' => [
+                'value' => $computersOutside,
+                'active_computers' => $activeComputers->count(),
+                'delta' => $todayExits - $yesterdayExits,
+                'delta_label' => $this->formatCountDelta($todayExits, $yesterdayExits),
+                'comparison_label' => 'exits vs yesterday',
+                'sparkline' => $outsideSparkline,
+            ],
+        ];
+
+        if ($isFullDashboard) {
+            $kpis['entries_allowed_today'] = $entriesAllowedToday;
+            $kpis['entries_denied_today'] = $entriesDeniedToday;
+            $kpis['active_students'] = $officialStudentsCount;
+            $kpis['pending_late_reviews'] = $pendingLateReviews;
+            $kpis['curfew_blocked_today'] = $curfewBlockedToday;
+            $kpis['allowed'] = [
+                'value' => $periodAllowedCount,
+                'previous' => $prevAllowedCount,
+                'delta' => $periodAllowedCount - $prevAllowedCount,
+                'delta_label' => $this->formatPercentOrCountDelta($periodAllowedCount, $prevAllowedCount),
+                'comparison_label' => $comparisonLabel,
+                'sparkline' => $sparkAllowed,
             ];
-        } else {
-            $needsAttention[] = [
-                'id' => 'no-import',
-                'label' => 'No completed student Excel import yet',
-                'to' => '/imports',
-                'tone' => 'neutral',
+            $kpis['denied'] = [
+                'value' => $periodDeniedCount,
+                'previous' => $prevDeniedCount,
+                'delta' => $periodDeniedCount - $prevDeniedCount,
+                'delta_label' => $this->formatCountDelta($periodDeniedCount, $prevDeniedCount),
+                'comparison_label' => $comparisonLabel,
+                'sparkline' => $sparkDenied,
             ];
         }
 
         return response()->json([
+            'scope' => $isFullDashboard ? 'full' : 'computers_only',
             'filters' => [
                 'range' => $range,
                 'checkpoint_id' => $checkpointId,
@@ -296,51 +411,9 @@ class DashboardController extends Controller
                 'name' => $cp->name,
                 'is_active' => (bool) $cp->is_active,
             ])->values(),
-            'kpis' => [
-                'entries_allowed_today' => $entriesAllowedToday,
-                'entries_denied_today' => $entriesDeniedToday,
-                'computers_outside' => $computersOutside,
-                'active_computers' => $activeComputers->count(),
-                'active_students' => $officialStudentsCount,
-                'active_checkpoints' => $activeCheckpoints,
-                'failed_notifications' => $failedNotifications,
-                'allowed' => [
-                    'value' => $periodAllowedCount,
-                    'previous' => $prevAllowedCount,
-                    'delta' => $periodAllowedCount - $prevAllowedCount,
-                    'delta_label' => $this->formatPercentOrCountDelta($periodAllowedCount, $prevAllowedCount),
-                    'comparison_label' => $comparisonLabel,
-                    'sparkline' => $sparkAllowed,
-                ],
-                'denied' => [
-                    'value' => $periodDeniedCount,
-                    'previous' => $prevDeniedCount,
-                    'delta' => $periodDeniedCount - $prevDeniedCount,
-                    'delta_label' => $this->formatCountDelta($periodDeniedCount, $prevDeniedCount),
-                    'comparison_label' => $comparisonLabel,
-                    'sparkline' => $sparkDenied,
-                ],
-                'computer_movements' => [
-                    'value' => $periodMovementsTotal,
-                    'exits' => $periodExits,
-                    'returns' => $periodReturns,
-                    'previous' => $prevMovementsCount,
-                    'delta' => $periodMovementsTotal - $prevMovementsCount,
-                    'delta_label' => $this->formatCountDelta($periodMovementsTotal, $prevMovementsCount),
-                    'comparison_label' => $comparisonLabel,
-                    'sparkline' => $sparkMovements,
-                ],
-                'computers_outside_summary' => [
-                    'value' => $computersOutside,
-                    'active_computers' => $activeComputers->count(),
-                    'delta' => $todayExits - $yesterdayExits,
-                    'delta_label' => $this->formatCountDelta($todayExits, $yesterdayExits),
-                    'comparison_label' => 'exits vs yesterday',
-                    'sparkline' => $outsideSparkline,
-                ],
-            ],
-            'entries_series' => $entriesSeries,
-            'entries_peak' => $entriesPeak,
+            'kpis' => $kpis,
+            'entries_series' => $isFullDashboard ? $entriesSeries : [],
+            'entries_peak' => $isFullDashboard ? $entriesPeak : null,
             'computer_breakdown' => [
                 'total' => $totalComputers,
                 'inside_campus' => $computersInside,
@@ -486,7 +559,7 @@ class DashboardController extends Controller
     }
 
     /**
-     * @return array<int, array{date: string, label: string, exits: int, returns: int}>
+     * @return array<int, array{date: string, label: string, exits: int}>
      */
     private function buildSevenDayComputerSeries(Carbon $now, Collection $movements, string $tz): array
     {
@@ -500,18 +573,13 @@ class DashboardController extends Controller
                 'date' => $key,
                 'label' => $d->format('D j'),
                 'exits' => 0,
-                'returns' => 0,
             ];
         }
 
         foreach ($movements as $m) {
             $key = $m->movement_time?->copy()->timezone($tz)->format('Y-m-d');
-            if ($key !== null && isset($days[$key])) {
-                if ($m->movement_type === 'exit') {
-                    $days[$key]['exits']++;
-                } elseif ($m->movement_type === 'return') {
-                    $days[$key]['returns']++;
-                }
+            if ($key !== null && isset($days[$key]) && $m->movement_type === 'exit') {
+                $days[$key]['exits']++;
             }
         }
 

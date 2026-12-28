@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AdminAlertController;
 use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CheckpointController;
@@ -7,6 +8,7 @@ use App\Http\Controllers\Api\ComputerController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\ScannerSessionController;
 use App\Http\Controllers\Api\StaffController;
 use App\Http\Controllers\Api\StudentController;
 use App\Http\Controllers\Api\StudentImportController;
@@ -122,9 +124,14 @@ Route::middleware(['auth:sanctum', 'active.staff'])->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'summary']);
     });
 
-    // Operational & Entry Reports + Excel/CSV Exports
+    // Operational & Entry Reports + Excel/CSV Exports + Late Entry Review + Admin Alerts
     Route::middleware('permission:reports.view_all')->group(function () {
         Route::get('/reports/student-entries', [ReportController::class, 'studentEntries']);
+        Route::get('/reports/late-entries', [ReportController::class, 'lateEntries']);
+        Route::patch('/reports/late-entries/{verification}/review', [ReportController::class, 'reviewLateEntry']);
+        Route::get('/admin-alerts', [AdminAlertController::class, 'index']);
+        Route::patch('/admin-alerts/{adminAlert}/read', [AdminAlertController::class, 'markRead']);
+        Route::post('/admin-alerts/mark-all-read', [AdminAlertController::class, 'markAllRead']);
     });
 
     Route::middleware('permission:reports.view_all,reports.view_registration')->group(function () {
@@ -152,4 +159,13 @@ Route::prefix('checkpoint')->group(function () {
     Route::post('/student-verifications', [StudentVerificationController::class, 'store']);
     Route::get('/student-verifications/recent', [StudentVerificationController::class, 'recent']);
     Route::get('/students/{student}/photo', [StudentVerificationController::class, 'showPhoto']);
+});
+
+// QR-Paired Mobile Phone Scanner Sessions (short-lived random cache tokens)
+Route::prefix('scanner-sessions')->group(function () {
+    Route::post('/', [ScannerSessionController::class, 'store'])->middleware('throttle:30,1');
+    Route::get('/{token}/status', [ScannerSessionController::class, 'status'])->middleware('throttle:180,1');
+    Route::post('/{token}/heartbeat', [ScannerSessionController::class, 'heartbeat'])->middleware('throttle:120,1');
+    Route::post('/{token}/scan', [ScannerSessionController::class, 'pushScan'])->middleware('throttle:120,1');
+    Route::delete('/{token}', [ScannerSessionController::class, 'destroy']);
 });

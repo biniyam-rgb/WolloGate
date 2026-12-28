@@ -64,9 +64,25 @@ class SystemSettingController extends Controller
                 if (! ctype_digit($val) || (int) $val < 1) {
                     $errors['settings'] = ['Max computers per owner must be a positive whole number or blank for unlimited.'];
                 }
-            } elseif (in_array($key, ['it_officer_can_update_any_computer', 'email_notifications_enabled'], true)) {
+            } elseif (in_array($key, ['it_officer_can_update_any_computer', 'email_notifications_enabled', 'curfew_enabled'], true)) {
                 if (! in_array($val, ['0', '1'], true)) {
                     $errors['settings'] = ["Setting '{$key}' must be '1' (enabled) or '0' (disabled)."];
+                }
+            } elseif (in_array($key, ['curfew_start_time', 'curfew_end_time'], true)) {
+                if ($val === null || preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', $val) !== 1) {
+                    $errors['settings'] = ["Setting '{$key}' must be a valid 24-hour time (HH:MM)."];
+                }
+            } elseif ($key === 'curfew_max_late_minutes') {
+                if ($val === null || ! ctype_digit($val) || (int) $val < 1 || (int) $val > 720) {
+                    $errors['settings'] = ['Maximum late minutes must be a whole number between 1 and 720 (12 hours).'];
+                }
+            } elseif ($key === 'curfew_repeat_window_days') {
+                if ($val === null || ! ctype_digit($val) || (int) $val < 1 || (int) $val > 365) {
+                    $errors['settings'] = ['Repeat-late tracking window must be between 1 and 365 days.'];
+                }
+            } elseif ($key === 'curfew_repeat_alert_threshold') {
+                if ($val === null || ! ctype_digit($val) || (int) $val < 2 || (int) $val > 20) {
+                    $errors['settings'] = ['Repeat-late alert threshold must be between 2 and 20 late entries.'];
                 }
             }
         }
