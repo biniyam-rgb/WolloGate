@@ -8,6 +8,7 @@ use App\Services\AuditLogger;
 use App\Services\ComputerExitNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class NotificationController extends Controller
 {
@@ -17,6 +18,11 @@ class NotificationController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', Rule::in(['pending', 'sent', 'failed'])],
+            'search' => ['nullable', 'string', 'max:120'],
+        ]);
+
         $query = NotificationLog::query()
             ->with([
                 'computer:id,registration_code,serial_number,brand,model',
@@ -27,11 +33,11 @@ class NotificationController extends Controller
             ->orderByDesc('created_at')
             ->orderByDesc('id');
 
-        if ($status = trim((string) $request->query('status', ''))) {
+        if ($status = trim((string) ($validated['status'] ?? ''))) {
             $query->where('status', $status);
         }
 
-        if ($search = trim((string) $request->query('search', ''))) {
+        if ($search = trim((string) ($validated['search'] ?? ''))) {
             $query->where(function ($q) use ($search): void {
                 $q->where('recipient_email', 'like', "%{$search}%")
                     ->orWhere('subject', 'like', "%{$search}%")

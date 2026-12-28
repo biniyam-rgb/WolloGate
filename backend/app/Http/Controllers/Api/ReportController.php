@@ -9,6 +9,7 @@ use App\Models\ComputerMovement;
 use App\Models\StudentVerification;
 use App\Services\AuditLogger;
 use App\Services\CurfewPolicyService;
+use App\Support\ValidationRules;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +24,15 @@ class ReportController extends Controller
 {
     public function studentEntries(Request $request): JsonResponse
     {
+        $request->validate([
+            'checkpoint_id' => ['nullable', 'integer', 'exists:checkpoints,id'],
+            'result' => ['nullable', 'string', Rule::in(['entry_allowed', 'entry_denied'])],
+            'method' => ['nullable', 'string', Rule::in(['barcode', 'manual_search'])],
+            'search' => ['nullable', 'string', 'max:120'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ], ValidationRules::messages());
+
         $query = $this->buildStudentEntriesQuery($request);
 
         $total = (clone $query)->count();
@@ -69,6 +79,15 @@ class ReportController extends Controller
 
     public function lateEntries(Request $request, CurfewPolicyService $curfewPolicy): JsonResponse
     {
+        $request->validate([
+            'checkpoint_id' => ['nullable', 'integer', 'exists:checkpoints,id'],
+            'status' => ['nullable', 'string', Rule::in(['pending_review', 'warning_issued', 'excused', 'action_taken', 'blocked_denied'])],
+            'filter' => ['nullable', 'string', Rule::in(['late_allowed', 'curfew_blocked', 'repeat_offenders'])],
+            'search' => ['nullable', 'string', 'max:120'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ], ValidationRules::messages());
+
         $policy = $curfewPolicy->getPolicy();
         $threshold = (int) $policy['repeat_alert_threshold'];
         $query = $this->buildLateEntriesQuery($request, $threshold);
@@ -184,6 +203,14 @@ class ReportController extends Controller
 
     public function computerMovements(Request $request): JsonResponse
     {
+        $request->validate([
+            'checkpoint_id' => ['nullable', 'integer', 'exists:checkpoints,id'],
+            'verification_result' => ['nullable', 'string', Rule::in(ComputerController::ALLOWED_VERIFICATION_RESULTS)],
+            'search' => ['nullable', 'string', 'max:120'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ], ValidationRules::messages());
+
         $query = $this->buildComputerMovementsQuery($request);
 
         $total = (clone $query)->count();
@@ -228,6 +255,14 @@ class ReportController extends Controller
 
     public function computerRegistrations(Request $request): JsonResponse
     {
+        $request->validate([
+            'status' => ['nullable', 'string', Rule::in(['active', 'inactive'])],
+            'owner_type' => ['nullable', 'string', Rule::in(['student', 'staff'])],
+            'search' => ['nullable', 'string', 'max:120'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ], ValidationRules::messages());
+
         $query = $this->buildComputerRegistrationsQuery($request);
 
         $total = (clone $query)->count();
@@ -276,7 +311,17 @@ class ReportController extends Controller
         $validated = $request->validate([
             'report' => ['required', Rule::in(['student_entries', 'late_entries', 'computer_movements', 'computer_registrations'])],
             'format' => ['sometimes', Rule::in(['xlsx', 'csv'])],
-        ]);
+            'checkpoint_id' => ['nullable', 'integer', 'exists:checkpoints,id'],
+            'result' => ['nullable', 'string', Rule::in(['entry_allowed', 'entry_denied'])],
+            'method' => ['nullable', 'string', Rule::in(['barcode', 'manual_search'])],
+            'filter' => ['nullable', 'string', Rule::in(['late_allowed', 'curfew_blocked', 'repeat_offenders'])],
+            'status' => ['nullable', 'string', Rule::in(['pending_review', 'warning_issued', 'excused', 'action_taken', 'blocked_denied', 'active', 'inactive'])],
+            'verification_result' => ['nullable', 'string', Rule::in(ComputerController::ALLOWED_VERIFICATION_RESULTS)],
+            'owner_type' => ['nullable', 'string', Rule::in(['student', 'staff'])],
+            'search' => ['nullable', 'string', 'max:120'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ], ValidationRules::messages());
 
         $report = $validated['report'];
         $format = $validated['format'] ?? 'xlsx';

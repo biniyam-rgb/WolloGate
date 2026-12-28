@@ -38,7 +38,7 @@ class SystemSettingController extends Controller
     {
         $validated = $request->validate([
             'settings' => ['required', 'array', 'min:1'],
-            'settings.*.key' => ['required', 'string', 'exists:system_settings,key'],
+            'settings.*.key' => ['required', 'string', 'distinct', 'exists:system_settings,key'],
             'settings.*.value' => ['nullable', 'string', 'max:500'],
         ]);
 

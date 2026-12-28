@@ -20,14 +20,28 @@ class DashboardController extends Controller
 {
     public function summary(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'range' => ['sometimes', 'string', 'in:today,7d,30d'],
+            'checkpoint_id' => [
+                'nullable',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if ($value === '' || $value === null || $value === 'all') {
+                        return;
+                    }
+                    if (! ctype_digit((string) $value) || ! Checkpoint::whereKey((int) $value)->exists()) {
+                        $fail('The selected checkpoint is invalid.');
+                    }
+                },
+            ],
+        ]);
+
         $isFullDashboard = (bool) $request->user()?->hasPermission('dashboard.full');
 
-        $range = in_array($request->query('range'), ['today', '7d', '30d'], true)
-            ? (string) $request->query('range')
-            : 'today';
+        $range = $validated['range'] ?? 'today';
 
-        $checkpointId = $request->filled('checkpoint_id') && $request->query('checkpoint_id') !== 'all'
-            ? (int) $request->query('checkpoint_id')
+        $rawCheckpointId = $validated['checkpoint_id'] ?? null;
+        $checkpointId = $rawCheckpointId !== null && $rawCheckpointId !== '' && $rawCheckpointId !== 'all'
+            ? (int) $rawCheckpointId
             : null;
 
         $tz = SystemSetting::campusTimezone();

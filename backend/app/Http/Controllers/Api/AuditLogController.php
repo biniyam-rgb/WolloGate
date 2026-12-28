@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Checkpoint;
+use App\Support\ValidationRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -13,6 +14,15 @@ class AuditLogController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'action' => ['nullable', 'string', 'max:120'],
+            'checkpoint_id' => ['nullable', 'integer', 'exists:checkpoints,id'],
+            'search' => ['nullable', 'string', 'max:120'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ], ValidationRules::messages());
+
         $user = $request->user();
         $canViewAll = $user->hasPermission('audit_logs.view_all');
 
@@ -23,19 +33,19 @@ class AuditLogController extends Controller
 
         if (! $canViewAll) {
             $query->where('user_id', $user->id);
-        } elseif ($request->filled('user_id')) {
-            $query->where('user_id', (int) $request->query('user_id'));
+        } elseif (! empty($validated['user_id'])) {
+            $query->where('user_id', (int) $validated['user_id']);
         }
 
-        if ($action = trim((string) $request->query('action', ''))) {
+        if ($action = trim((string) ($validated['action'] ?? ''))) {
             $query->where('action', 'like', "%{$action}%");
         }
 
-        if ($request->filled('checkpoint_id')) {
-            $query->where('checkpoint_id', (int) $request->query('checkpoint_id'));
+        if (! empty($validated['checkpoint_id'])) {
+            $query->where('checkpoint_id', (int) $validated['checkpoint_id']);
         }
 
-        if ($search = trim((string) $request->query('search', ''))) {
+        if ($search = trim((string) ($validated['search'] ?? ''))) {
             $query->where(function ($q) use ($search): void {
                 $q->where('action', 'like', "%{$search}%")
                     ->orWhere('reason', 'like', "%{$search}%")
@@ -44,19 +54,11 @@ class AuditLogController extends Controller
             });
         }
 
-        if ($from = trim((string) $request->query('date_from', ''))) {
-            try {
-                $query->where('occurred_at', '>=', Carbon::parse($from)->startOfDay());
-            } catch (\Throwable) {
-                // Ignore invalid date.
-            }
+        if ($from = trim((string) ($validated['date_from'] ?? ''))) {
+            $query->where('occurred_at', '>=', Carbon::parse($from)->startOfDay());
         }
-        if ($to = trim((string) $request->query('date_to', ''))) {
-            try {
-                $query->where('occurred_at', '<=', Carbon::parse($to)->endOfDay());
-            } catch (\Throwable) {
-                // Ignore invalid date.
-            }
+        if ($to = trim((string) ($validated['date_to'] ?? ''))) {
+            $query->where('occurred_at', '<=', Carbon::parse($to)->endOfDay());
         }
 
         $logs = $query->limit(100)->get()->map(fn (AuditLog $log) => [
