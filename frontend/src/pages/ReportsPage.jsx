@@ -1,29 +1,71 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ButtonSpinner, ReportCardsSkeleton, TableSkeletonRows } from '../components/LoadingUI';
+import RowActionsMenu from '../components/RowActionsMenu';
 import { useAuth } from '../context/authContext';
 import { useDisplayPreferences } from '../context/displayPreferencesContext';
 import { API_BASE_URL, apiRequest } from '../lib/api';
 
+const REPORT_ENDPOINTS = {
+  student_entries: '/api/reports/student-entries',
+  late_entries: '/api/reports/late-entries',
+  computer_movements: '/api/reports/computer-movements',
+  computer_registrations: '/api/reports/computer-registrations',
+};
+
+const LATE_STATUS_LABELS = {
+  pending_review: 'Pending Review',
+  warning_issued: 'Warning Issued',
+  excused: 'Excused',
+  action_taken: 'Action Taken',
+  blocked_denied: 'Hard-Blocked',
+};
+
+function lateStatusClass(status) {
+  if (status === 'warning_issued' || status === 'pending_review') {
+    return 'bg-amber-50 text-amber-800 border-amber-200';
+  }
+  if (status === 'excused') {
+    return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  }
+  if (status === 'action_taken' || status === 'blocked_denied') {
+    return 'bg-rose-50 text-rose-700 border-rose-200';
+  }
+  return 'bg-slate-100 text-slate-700 border-slate-200';
+}
+
 export default function ReportsPage() {
   const { hasPermission } = useAuth();
   const { formatDateTime } = useDisplayPreferences();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canViewAll = hasPermission('reports.view_all');
 
-  const [activeTab, setActiveTab] = useState(
-    canViewAll ? 'student_entries' : 'computer_movements',
-  );
+  const requestedTab = searchParams.get('tab');
+  const validTabs = canViewAll
+    ? ['student_entries', 'late_entries', 'computer_movements', 'computer_registrations']
+    : ['computer_movements', 'computer_registrations'];
+  const activeTab = validTabs.includes(requestedTab)
+    ? requestedTab
+    : canViewAll
+      ? 'student_entries'
+      : 'computer_movements';
+
   const [rows, setRows] = useState([]);
   const [summary, setSummary] = useState({});
   const [checkpoints, setCheckpoints] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reviewTarget, setReviewTarget] = useState(null);
+  const [reviewForm, setReviewForm] = useState({ late_penalty_status: 'warning_issued', late_review_note: '' });
+  const [savingReview, setSavingReview] = useState(false);
 
   const [filters, setFilters] = useState({
     search: '',
     checkpoint_id: '',
     result: '',
     method: '',
-    movement_type: '',
+    late_filter: '',
+    late_status: '',
     verification_result: '',
     status: '',
     owner_type: '',
@@ -42,9 +84,12 @@ export default function ReportsPage() {
         if (currentFilters.checkpoint_id) params.set('checkpoint_id', currentFilters.checkpoint_id);
         if (currentFilters.result) params.set('result', currentFilters.result);
         if (currentFilters.method) params.set('method', currentFilters.method);
+      } else if (tab === 'late_entries') {
+        if (currentFilters.checkpoint_id) params.set('checkpoint_id', currentFilters.checkpoint_id);
+        if (currentFilters.late_filter) params.set('filter', currentFilters.late_filter);
+        if (currentFilters.late_status) params.set('status', currentFilters.late_status);
       } else if (tab === 'computer_movements') {
         if (currentFilters.checkpoint_id) params.set('checkpoint_id', currentFilters.checkpoint_id);
-        if (currentFilters.movement_type) params.set('movement_type', currentFilters.movement_type);
         if (currentFilters.verification_result) {
           params.set('verification_result', currentFilters.verification_result);
         }
@@ -63,13 +108,8 @@ export default function ReportsPage() {
       setLoading(true);
       setError('');
 
-      const endpointMap = {
-        student_entries: '/api/reports/student-entries',
-        computer_movements: '/api/reports/computer-movements',
-        computer_registrations: '/api/reports/computer-registrations',
-      };
       const qs = buildQueryString(tab, currentFilters);
-      const url = `${endpointMap[tab]}${qs ? `?${qs}` : ''}`;
+      const url = `${REPORT_ENDPOINTS[tab]}${qs ? `?${qs}` : ''}`;
 
       try {
         const data = await apiRequest(url);
@@ -91,14 +131,8 @@ export default function ReportsPage() {
     let active = true;
 
     async function init() {
-      const endpointMap = {
-        student_entries: '/api/reports/student-entries',
-        computer_movements: '/api/reports/computer-movements',
-        computer_registrations: '/api/reports/computer-registrations',
-      };
-
       try {
-        const data = await apiRequest(endpointMap[activeTab]);
+        const data = await apiRequest(REPORT_ENDPOINTS[activeTab]);
         if (!active) return;
         setRows(data.rows || []);
         setSummary(data.summary || {});
@@ -190,7 +224,7 @@ export default function ReportsPage() {
   }
 
   function switchTab(nextTab) {
-    setActiveTab(nextTab);
+    setSearchParams({ tab: nextTab }, { replace: true });
     setExportReady('');
     if (readyTimerRef.current) {
       window.clearTimeout(readyTimerRef.current);
@@ -198,22 +232,67 @@ export default function ReportsPage() {
     }
   }
 
+  function openReviewModal(row) {
+    setReviewTarget(row);
+    setReviewForm({
+      late_penalty_status:
+        row.late_penalty_status && row.late_penalty_status !== 'pending_review'
+          ? row.late_penalty_status
+          : row.is_curfew_blocked
+            ? 'blocked_denied'
+            : 'warning_issued',
+      late_review_note: row.late_review_note || '',
+    });
+  }
+
+  async function handleSaveReview(event) {
+    event.preventDefault();
+    if (!reviewTarget || savingReview) return;
+    setSavingReview(true);
+    setError('');
+    try {
+      await apiRequest(`/api/reports/late-entries/${reviewTarget.id}/review`, {
+        method: 'PATCH',
+        body: JSON.stringify(reviewForm),
+      });
+      setReviewTarget(null);
+      await fetchReport('late_entries', filters);
+    } catch (err) {
+      setError(err.message || 'Unable to save review decision.');
+    } finally {
+      setSavingReview(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+        <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
           {canViewAll && (
-            <button
-              type="button"
-              onClick={() => switchTab('student_entries')}
-              className={`rounded-lg px-4 py-2 text-sm font-semibold cursor-pointer transition ${
-                activeTab === 'student_entries'
-                  ? 'bg-[#0f2942] text-white'
-                  : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              Student Entries
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => switchTab('student_entries')}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold cursor-pointer transition ${
+                  activeTab === 'student_entries'
+                    ? 'bg-[#0f2942] text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Student Entries
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTab('late_entries')}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold cursor-pointer transition ${
+                  activeTab === 'late_entries'
+                    ? 'bg-[#0f2942] text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Late Entries
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -287,13 +366,29 @@ export default function ReportsPage() {
       )}
 
       {loading ? (
-        <ReportCardsSkeleton count={activeTab === 'computer_movements' ? 4 : 3} />
+        <ReportCardsSkeleton count={activeTab === 'computer_movements' || activeTab === 'late_entries' ? 4 : 3} />
       ) : (
         <div className="grid gap-4 sm:grid-cols-4">
           <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
             <p className="text-[11px] font-semibold uppercase text-slate-500">Total Records</p>
             <p className="mt-1 text-2xl font-bold text-slate-900">{summary.total ?? 0}</p>
           </div>
+          {activeTab === 'late_entries' && (
+            <>
+              <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">Pending Review</p>
+                <p className="mt-1 text-2xl font-bold text-amber-700">{summary.pending_review ?? 0}</p>
+              </div>
+              <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">Hard-Blocked</p>
+                <p className="mt-1 text-2xl font-bold text-rose-700">{summary.hard_blocked ?? 0}</p>
+              </div>
+              <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">Repeat Offenders</p>
+                <p className="mt-1 text-2xl font-bold text-slate-900">{summary.repeat_offenders ?? 0}</p>
+              </div>
+            </>
+          )}
           {activeTab === 'student_entries' && (
             <>
               <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
@@ -311,10 +406,6 @@ export default function ReportsPage() {
               <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
                 <p className="text-[11px] font-semibold uppercase text-slate-500">Valid Exits</p>
                 <p className="mt-1 text-2xl font-bold text-slate-900">{summary.exits ?? 0}</p>
-              </div>
-              <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
-                <p className="text-[11px] font-semibold uppercase text-slate-500">Valid Returns</p>
-                <p className="mt-1 text-2xl font-bold text-emerald-700">{summary.returns ?? 0}</p>
               </div>
               <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
                 <p className="text-[11px] font-semibold uppercase text-slate-500">Flagged</p>
@@ -353,7 +444,7 @@ export default function ReportsPage() {
             className="flex-1 min-w-44 rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
 
-          {(activeTab === 'student_entries' || activeTab === 'computer_movements') && (
+          {(activeTab === 'student_entries' || activeTab === 'late_entries' || activeTab === 'computer_movements') && (
             <select
               value={filters.checkpoint_id}
               onChange={(e) => setFilters({ ...filters, checkpoint_id: e.target.value })}
@@ -366,6 +457,33 @@ export default function ReportsPage() {
                 </option>
               ))}
             </select>
+          )}
+
+          {activeTab === 'late_entries' && (
+            <>
+              <select
+                value={filters.late_filter}
+                onChange={(e) => setFilters({ ...filters, late_filter: e.target.value })}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">All Flagged</option>
+                <option value="late_allowed">Late Entries (Allowed)</option>
+                <option value="curfew_blocked">Hard-Blocked (Exceeded Limit)</option>
+                <option value="repeat_offenders">Repeat Offenders</option>
+              </select>
+              <select
+                value={filters.late_status}
+                onChange={(e) => setFilters({ ...filters, late_status: e.target.value })}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">All Review Statuses</option>
+                <option value="pending_review">Pending Review</option>
+                <option value="warning_issued">Warning Issued</option>
+                <option value="excused">Excused</option>
+                <option value="action_taken">Action Taken</option>
+                <option value="blocked_denied">Hard-Blocked</option>
+              </select>
+            </>
           )}
 
           {activeTab === 'student_entries' && (
@@ -389,18 +507,6 @@ export default function ReportsPage() {
                 <option value="manual_search">Manual Search</option>
               </select>
             </>
-          )}
-
-          {activeTab === 'computer_movements' && (
-            <select
-              value={filters.movement_type}
-              onChange={(e) => setFilters({ ...filters, movement_type: e.target.value })}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            >
-              <option value="">Exit &amp; Return</option>
-              <option value="exit">Exit Only</option>
-              <option value="return">Return Only</option>
-            </select>
           )}
 
           {activeTab === 'computer_registrations' && (
@@ -481,15 +587,105 @@ export default function ReportsPage() {
                     <td className="px-4 py-3">
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                          r.result === 'entry_allowed'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                          r.is_curfew_blocked
+                            ? 'bg-rose-100 text-rose-800 border-rose-300'
+                            : r.is_late_entry
+                              ? 'bg-amber-50 text-amber-800 border-amber-300'
+                              : r.result === 'entry_allowed'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
                         }`}
                       >
-                        {r.result === 'entry_allowed' ? 'Allowed' : 'Rejected'}
+                        {r.is_curfew_blocked
+                          ? 'Blocked (Late)'
+                          : r.is_late_entry
+                            ? 'Allowed (Late)'
+                            : r.result === 'entry_allowed'
+                              ? 'Allowed'
+                              : 'Rejected'}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">{r.reason || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : activeTab === 'late_entries' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-3">Date &amp; Time</th>
+                  <th className="px-4 py-3">Student</th>
+                  <th className="px-4 py-3">Checkpoint</th>
+                  <th className="px-4 py-3">Lateness &amp; Offense</th>
+                  <th className="px-4 py-3">Reason</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {rows.map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
+                      {formatDateTime(r.verified_at)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="font-semibold text-slate-900">{r.student_name}</span>
+                      <span className="block font-mono text-xs text-slate-500">
+                        {r.student_number}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-700">
+                      {r.checkpoint ? `${r.checkpoint.name} (${r.checkpoint.code})` : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <span className={r.is_curfew_blocked ? 'font-bold text-rose-700' : 'font-semibold text-amber-800'}>
+                        {r.minutes_late_label} late
+                      </span>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                          Offense #{r.late_offense_number}
+                        </span>
+                        {r.is_repeated_offender && (
+                          <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                            Repeated
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      <p>{r.late_reason || r.denial_or_warning_reason || '—'}</p>
+                      {r.late_review_note && (
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          Note: {r.late_review_note}
+                        </p>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${lateStatusClass(r.late_penalty_status)}`}
+                      >
+                        {LATE_STATUS_LABELS[r.late_penalty_status] || r.late_penalty_status}
+                      </span>
+                      {r.reviewed_by && (
+                        <span className="block text-[10px] text-slate-400 mt-1">
+                          by {r.reviewed_by.name}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <RowActionsMenu
+                        label={`Actions for ${r.student_number}`}
+                        actions={[
+                          {
+                            label: 'Review Penalty',
+                            onClick: () => openReviewModal(r),
+                          },
+                        ]}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -601,6 +797,77 @@ export default function ReportsPage() {
           </div>
         )}
       </div>
+
+      {reviewTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveReview}
+            className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl p-6 space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Review Late Entry</h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {reviewTarget.student_name} ({reviewTarget.student_number}) · {reviewTarget.minutes_late_label} late · Offense #{reviewTarget.late_offense_number}
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="review-status" className="text-xs font-semibold text-slate-700">
+                Action / Status
+              </label>
+              <select
+                id="review-status"
+                value={reviewForm.late_penalty_status}
+                onChange={(e) => setReviewForm({ ...reviewForm, late_penalty_status: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              >
+                <option value="pending_review">Pending Review</option>
+                <option value="warning_issued">Warning Issued</option>
+                <option value="excused">Excused</option>
+                <option value="action_taken">Action Taken (Disciplinary)</option>
+                <option value="blocked_denied">Hard-Blocked</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="review-note" className="text-xs font-semibold text-slate-700">
+                Admin Note (optional)
+              </label>
+              <textarea
+                id="review-note"
+                rows={3}
+                value={reviewForm.late_review_note}
+                onChange={(e) => setReviewForm({ ...reviewForm, late_review_note: e.target.value })}
+                placeholder="e.g. Verbal warning given; dorm proctor notified."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setReviewTarget(null)}
+                disabled={savingReview}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingReview}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+              >
+                {savingReview && <ButtonSpinner className="h-4 w-4" />}
+                <span>{savingReview ? 'Saving…' : 'Save Review'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

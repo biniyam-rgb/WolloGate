@@ -8,7 +8,28 @@ import {
   DEFAULT_TIMEZONE,
   formatCampusDateTime,
   getTimezoneOptionList,
+  toEthiopianTimeParts,
 } from '../lib/dateFormat';
+
+function formatClockPair(hhmm) {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return '—';
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  const h12 = h % 12 || 12;
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const et = toEthiopianTimeParts(h, m);
+  return `${h12}:${mStr} ${ampm} (${et.hour}:${mStr} ${et.periodLabel} LT)`;
+}
+
+function addMinutesToClock(hhmm, minutesToAdd) {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return '';
+  const [hStr, mStr] = hhmm.split(':');
+  const total = ((Number(hStr) * 60) + Number(mStr) + Number(minutesToAdd || 0)) % 1440;
+  const hh = String(Math.floor((total + 1440) % 1440 / 60)).padStart(2, '0');
+  const mm = String((total + 1440) % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
 
 function extractError(err) {
   const firstError = err.data?.errors
@@ -33,6 +54,11 @@ const GROUP_META = {
     subtitle: 'Control automated email notices triggered when registered computers exit campus.',
     order: 3,
   },
+  curfew: {
+    title: 'Campus Curfew & Late Entry',
+    subtitle: 'Set allowed entry hours, late-entry Admin alerts, and the hard-block limit where Security Officers cannot allow entry.',
+    order: 4,
+  },
 };
 
 const SETTING_META = {
@@ -55,6 +81,30 @@ const SETTING_META = {
   email_notifications_enabled: {
     label: 'Enable Exit Email Notifications',
     description: 'Send informational email notices to students after a verified computer exit is recorded.',
+  },
+  curfew_enabled: {
+    label: 'Enable Curfew & Late Entry Rule',
+    description: 'Turn on time-based entry rules. When disabled, eligible students can enter at any hour without late flags.',
+  },
+  curfew_start_time: {
+    label: 'Allowed Entry Cutoff Time',
+    description: 'Arrivals at or after this time are flagged as late. Example: 21:00 = 9:00 PM / 3:00 evening LT.',
+  },
+  curfew_end_time: {
+    label: 'Normal Morning Start Time',
+    description: 'Time when normal on-time entry resumes after overnight curfew. Example: 06:00 = 6:00 AM / 12:00 morning LT.',
+  },
+  curfew_max_late_minutes: {
+    label: 'Hard-Block After (minutes late)',
+    description: 'Less than this many minutes late can be allowed with an Admin alert. At or beyond this limit, Allow Entry is blocked.',
+  },
+  curfew_repeat_window_days: {
+    label: 'Repeat-Offense Tracking Window (days)',
+    description: 'Number of past days counted when checking how many times a student has been late.',
+  },
+  curfew_repeat_alert_threshold: {
+    label: 'Repeat-Late Alert Threshold',
+    description: 'Flag the student as Repeatedly Late and escalate the Admin alert starting at this offense count (min 2).',
   },
 };
 
@@ -278,11 +328,16 @@ export default function SettingsPage() {
                   const meta = SETTING_META[s.key];
                   const isBoolean = s.value_type === 'boolean';
                   const currentMode = CALENDAR_MODE_OPTIONS.find((o) => o.value === values.calendar_mode);
+                  const isCurfewEnabled = (values.curfew_enabled ?? '1') === '1';
+                  const isCurfewFieldDisabled =
+                    group.key === 'curfew' && s.key !== 'curfew_enabled' && !isCurfewEnabled;
 
                   return (
                     <div
                       key={s.key}
-                      className="grid gap-3 sm:grid-cols-3 sm:items-start pb-5 border-b border-slate-100 last:border-b-0 last:pb-0"
+                      className={`grid gap-3 sm:grid-cols-3 sm:items-start pb-5 border-b border-slate-100 last:border-b-0 last:pb-0 transition-opacity ${
+                        isCurfewFieldDisabled ? 'opacity-50' : ''
+                      }`}
                     >
                       <div className="sm:col-span-2">
                         <label
@@ -339,15 +394,45 @@ export default function SettingsPage() {
                               onChange={(next) => setValue(s.key, next ? '1' : '0')}
                             />
                           </div>
+                        ) : s.key === 'curfew_start_time' || s.key === 'curfew_end_time' ? (
+                          <div className="space-y-1">
+                            <input
+                              id={`setting-${s.key}`}
+                              type="time"
+                              disabled={isCurfewFieldDisabled}
+                              value={values[s.key] || (s.key === 'curfew_start_time' ? '21:00' : '06:00')}
+                              onChange={(e) => setValue(s.key, e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-800 disabled:bg-slate-100 disabled:cursor-not-allowed"
+                            />
+                            <p className="text-[11px] text-slate-500">
+                              {formatClockPair(values[s.key] || (s.key === 'curfew_start_time' ? '21:00' : '06:00'))}
+                            </p>
+                          </div>
                         ) : (
                           <input
                             id={`setting-${s.key}`}
                             type={s.value_type === 'integer' ? 'number' : 'text'}
-                            min={s.value_type === 'integer' ? 1 : undefined}
-                            placeholder={s.value_type === 'integer' ? 'Unlimited (blank)' : ''}
+                            disabled={isCurfewFieldDisabled}
+                            min={
+                              s.key === 'curfew_repeat_alert_threshold'
+                                ? 2
+                                : s.value_type === 'integer'
+                                  ? 1
+                                  : undefined
+                            }
+                            max={
+                              s.key === 'curfew_max_late_minutes'
+                                ? 720
+                                : s.key === 'curfew_repeat_window_days'
+                                  ? 365
+                                  : s.key === 'curfew_repeat_alert_threshold'
+                                    ? 20
+                                    : undefined
+                            }
+                            placeholder={s.key === 'max_computers_per_owner' ? 'Unlimited (blank)' : ''}
                             value={values[s.key] ?? ''}
                             onChange={(e) => setValue(s.key, e.target.value)}
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-800"
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-800 disabled:bg-slate-100 disabled:cursor-not-allowed"
                           />
                         )}
 
@@ -362,6 +447,51 @@ export default function SettingsPage() {
                   );
                 })}
               </div>
+
+              {group.key === 'curfew' && (() => {
+                const enabled = (values.curfew_enabled ?? '1') === '1';
+                const start = values.curfew_start_time || '21:00';
+                const end = values.curfew_end_time || '06:00';
+                const maxMins = Math.max(1, Number(values.curfew_max_late_minutes || 120));
+                const blockStart = addMinutesToClock(start, maxMins);
+                const hrs = Math.floor(maxMins / 60);
+                const mins = maxMins % 60;
+                const limitLabel = hrs > 0 ? `${hrs} hr${mins ? ` ${mins} min` : ''}` : `${maxMins} min`;
+
+                return (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5 text-xs">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Rule Summary
+                    </p>
+                    {enabled ? (
+                      <div className="grid gap-1.5 sm:grid-cols-3 pt-1">
+                        <div>
+                          <span className="font-semibold text-emerald-700">On Time</span>
+                          <p className="text-slate-700 mt-0.5">
+                            {formatClockPair(end)} → before {formatClockPair(start)}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="font-semibold text-amber-700">Late (Allowed + Admin Alert)</span>
+                          <p className="text-slate-700 mt-0.5">
+                            {formatClockPair(start)} → under {limitLabel} late
+                          </p>
+                        </div>
+                        <div>
+                          <span className="font-semibold text-rose-700">Hard-Blocked (Cannot Allow)</span>
+                          <p className="text-slate-700 mt-0.5">
+                            From {formatClockPair(blockStart)} ({limitLabel}+ late) until {formatClockPair(end)}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-slate-600">
+                        Curfew rule is currently disabled — eligible students can enter at any hour.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {group.key === 'general' && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
