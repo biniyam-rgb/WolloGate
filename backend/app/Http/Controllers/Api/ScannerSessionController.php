@@ -75,6 +75,8 @@ class ScannerSessionController extends Controller
             || $this->isOlderThan($peek['last_seen_at'] ?? null, 5)
         );
 
+        $lanIps = $this->detectLanIps();
+
         if (! $needsWrite) {
             return response()->json([
                 'token' => $token,
@@ -84,10 +86,11 @@ class ScannerSessionController extends Controller
                 'phone_last_seen_at' => $peek['phone_last_seen_at'] ?? null,
                 'last_scan_value' => $peek['last_scan_value'] ?? null,
                 'scans' => [],
+                'lan_ips' => $lanIps,
             ]);
         }
 
-        $result = $this->withLock($token, function () use ($cacheKey, $token, $consume): ?array {
+        $result = $this->withLock($token, function () use ($cacheKey, $token, $consume, $lanIps): ?array {
             $session = Cache::get($cacheKey);
             if (! is_array($session)) {
                 return null;
@@ -109,6 +112,7 @@ class ScannerSessionController extends Controller
                 'phone_last_seen_at' => $session['phone_last_seen_at'] ?? null,
                 'last_scan_value' => $session['last_scan_value'] ?? null,
                 'scans' => $scans,
+                'lan_ips' => $lanIps,
             ];
         });
 

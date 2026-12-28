@@ -163,9 +163,9 @@ Route::prefix('checkpoint')->group(function () {
 
 // QR-Paired Mobile Phone Scanner Sessions (short-lived random cache tokens)
 Route::prefix('scanner-sessions')->group(function () {
-    Route::post('/', [ScannerSessionController::class, 'store'])->middleware('throttle:30,1');
-    Route::get('/{token}/status', [ScannerSessionController::class, 'status'])->middleware('throttle:180,1');
-    Route::post('/{token}/heartbeat', [ScannerSessionController::class, 'heartbeat'])->middleware('throttle:120,1');
-    Route::post('/{token}/scan', [ScannerSessionController::class, 'pushScan'])->middleware('throttle:120,1');
+    Route::post('/', [ScannerSessionController::class, 'store'])->middleware('throttle:30,1,scanner-create');
+    Route::get('/{token}/status', [ScannerSessionController::class, 'status'])->middleware('throttle:180,1,scanner-status');
+    Route::post('/{token}/heartbeat', [ScannerSessionController::class, 'heartbeat'])->middleware('throttle:120,1,scanner-heartbeat');
+    Route::post('/{token}/scan', [ScannerSessionController::class, 'pushScan'])->middleware('throttle:120,1,scanner-scan');
     Route::delete('/{token}', [ScannerSessionController::class, 'destroy']);
 });
