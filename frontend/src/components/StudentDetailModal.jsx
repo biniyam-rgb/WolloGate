@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useAuth } from '../context/authContext';
 import { useDisplayPreferences } from '../context/displayPreferencesContext';
 import ProtectedPhoto from './ProtectedPhoto';
 import { apiRequest } from '../lib/api';
@@ -22,7 +23,9 @@ export default function StudentDetailModal({
   onManagePhoto = null,
   onDelete = null,
 }) {
+  const { hasPermission } = useAuth();
   const { formatDateTime } = useDisplayPreferences();
+  const canViewEntries = hasPermission('reports.view_all');
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -290,55 +293,57 @@ export default function StudentDetailModal({
                 )}
               </section>
 
-              <section className="space-y-2">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  Recent Campus Entry Verifications ({student.verifications_count ?? verifications.length})
-                </h3>
-                {verifications.length === 0 ? (
-                  <p className="text-xs text-slate-500 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
-                    No gate entry scans recorded yet.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                        <tr>
-                          <th className="px-3 py-2">Time</th>
-                          <th className="px-3 py-2">Checkpoint</th>
-                          <th className="px-3 py-2">Method</th>
-                          <th className="px-3 py-2">Result</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {verifications.map((v) => (
-                          <tr key={v.id}>
-                            <td className="px-3 py-2 text-slate-600 whitespace-nowrap">
-                              {formatDateTime(v.verified_at)}
-                            </td>
-                            <td className="px-3 py-2 text-slate-700">
-                              {v.checkpoint ? `${v.checkpoint.name} (${v.checkpoint.code})` : '—'}
-                            </td>
-                            <td className="px-3 py-2 text-slate-600">
-                              {v.method === 'manual_search' ? 'Manual search' : 'Barcode'}
-                            </td>
-                            <td className="px-3 py-2">
-                              <span
-                                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                                  v.result === 'entry_allowed'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : 'bg-rose-50 text-rose-700 border-rose-200'
-                                }`}
-                              >
-                                {v.result === 'entry_allowed' ? 'Allowed' : 'Rejected'}
-                              </span>
-                            </td>
+              {canViewEntries && (
+                <section className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Recent Campus Entry Verifications ({student.verifications_count ?? verifications.length})
+                  </h3>
+                  {verifications.length === 0 ? (
+                    <p className="text-xs text-slate-500 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
+                      No gate entry scans recorded yet.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                          <tr>
+                            <th className="px-3 py-2">Time</th>
+                            <th className="px-3 py-2">Checkpoint</th>
+                            <th className="px-3 py-2">Method</th>
+                            <th className="px-3 py-2">Result</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {verifications.map((v) => (
+                            <tr key={v.id}>
+                              <td className="px-3 py-2 text-slate-600 whitespace-nowrap">
+                                {formatDateTime(v.verified_at)}
+                              </td>
+                              <td className="px-3 py-2 text-slate-700">
+                                {v.checkpoint ? `${v.checkpoint.name} (${v.checkpoint.code})` : '—'}
+                              </td>
+                              <td className="px-3 py-2 text-slate-600">
+                                {v.method === 'manual_search' ? 'Manual search' : 'Barcode'}
+                              </td>
+                              <td className="px-3 py-2">
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                    v.result === 'entry_allowed'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                                  }`}
+                                >
+                                  {v.result === 'entry_allowed' ? 'Allowed' : 'Rejected'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              )}
 
               <section className="space-y-2">
                 <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
