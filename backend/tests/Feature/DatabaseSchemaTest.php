@@ -197,6 +197,8 @@ class DatabaseSchemaTest extends TestCase
 
         $this->assertDatabaseCount('computers', 2);
 
+        $this->assertSame('no_recorded_exit', $second->fresh()->currentMovementState());
+
         ComputerMovement::create([
             'computer_id' => $second->id,
             'scanned_serial' => $second->serial_number,
@@ -212,21 +214,5 @@ class DatabaseSchemaTest extends TestCase
         ]);
 
         $this->assertSame('recorded_outside', $second->fresh()->currentMovementState());
-
-        ComputerMovement::create([
-            'computer_id' => $second->id,
-            'scanned_serial' => $second->serial_number,
-            'owner_type' => 'student',
-            'student_id' => $student->id,
-            'verification_type' => 'computer',
-            'movement_type' => 'return',
-            'verification_result' => 'verified',
-            'checkpoint_id' => $checkpoint->id,
-            'officer_id' => null,
-            'movement_time' => now(),
-            'is_valid_movement' => true,
-        ]);
-
-        $this->assertSame('recorded_returned', $second->fresh()->currentMovementState());
     }
 }

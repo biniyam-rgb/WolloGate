@@ -39,54 +39,53 @@ class StudentAndImportTest extends TestCase
 
         $this->actingAs($itOfficer)->withHeaders($this->spaHeaders);
 
-        // Temporary student records are disabled.
-        $this->postJson('/api/students', [
-            'student_number' => 'WU/TEMP/001',
-            'full_name' => 'Blocked Temp Student',
-            'is_temporary' => true,
-        ])->assertUnprocessable();
-
-        // Create official student record (allowed for IT Officer tests; Excel import is primary flow).
-        $createStudent = $this->postJson('/api/students', [
+        $student = Student::create([
             'student_number' => 'WU/OFF/001',
             'full_name' => 'Hanna Bekele',
             'email' => 'hanna@wollo.edu.et',
             'department' => 'Software Engineering',
+            'academic_status' => 'active',
             'is_temporary' => false,
-        ])
-            ->assertCreated()
-            ->assertJsonPath('student.is_temporary', false)
-            ->assertJsonPath('student.academic_status', 'active');
+            'data_source' => 'excel_import',
+        ]);
+        $studentId = $student->id;
 
-        $studentId = $createStudent->json('student.id');
-
-        // Upload protected photo (tiny valid 1x1 PNG).
         $pngBytes = base64_decode(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
         );
+        Storage::disk('local')->put('photos/students/hanna.png', $pngBytes);
+        $student->forceFill(['photo_path' => 'photos/students/hanna.png'])->save();
+
+        // IT Officer is strictly read-only on students (cannot create, edit, or change photos).
+        $this->postJson('/api/students', [
+            'student_number' => 'WU/TEMP/001',
+            'full_name' => 'Blocked Temp Student',
+            'is_temporary' => true,
+        ])->assertForbidden();
+
+        $this->postJson('/api/students', [
+            'student_number' => 'WU/OFF/002',
+            'full_name' => 'Blocked Create Student',
+            'is_temporary' => false,
+        ])->assertForbidden();
+
         $photoFile = UploadedFile::fake()->createWithContent('student.png', $pngBytes);
-
         $this->post('/api/students/'.$studentId.'/photo', ['photo' => $photoFile])
-            ->assertOk()
-            ->assertJsonPath('student.has_photo', true)
-            ->assertJsonPath('student.photo_url', "/api/students/{$studentId}/photo");
+            ->assertForbidden();
 
-        // Authenticated IT Officer can fetch the photo.
-        $this->get("/api/students/{$studentId}/photo")
-            ->assertOk();
-
-        // Update status and verify StudentStatusHistory is recorded.
         $this->putJson("/api/students/{$studentId}", [
             'academic_status' => 'suspended',
             'reason' => 'Disciplinary review',
-        ])
-            ->assertOk()
-            ->assertJsonPath('student.academic_status', 'suspended');
+        ])->assertForbidden();
 
-        $this->getJson("/api/students/{$studentId}/history")
+        // IT Officer can read students and fetch protected photos, with no gate entry history.
+        $this->getJson('/api/students')->assertOk();
+        $this->getJson("/api/students/{$studentId}")
             ->assertOk()
-            ->assertJsonCount(2, 'status_history')
-            ->assertJsonPath('status_history.0.new_status', 'suspended');
+            ->assertJsonPath('student.has_photo', true)
+            ->assertJsonPath('student.verifications_count', 0)
+            ->assertJsonCount(0, 'recent_verifications');
+        $this->get("/api/students/{$studentId}/photo")->assertOk();
 
         // Staff laptop owner endpoints are removed (system focuses on students only).
         $this->getJson('/api/staff-members')->assertNotFound();
