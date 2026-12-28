@@ -29,6 +29,7 @@ class DashboardReportsSettingsTest extends TestCase
 
     public function test_dashboard_reports_exports_audit_logs_and_settings_enforce_roles_and_live_data(): void
     {
+        $this->travelTo(now()->setTime(10, 0, 0));
         Mail::fake();
         $this->seed([
             RolePermissionSeeder::class,
@@ -102,12 +103,22 @@ class DashboardReportsSettingsTest extends TestCase
             'verification_result' => 'verified',
         ])->assertCreated();
 
-        // IT Officer dashboard works; reports restricted to registration/movement (not student_entries, not settings).
+        // IT Officer dashboard focuses strictly on computers (no student entry KPIs); reports restricted to computer reports.
         $this->getJson('/api/dashboard')
             ->assertOk()
-            ->assertJsonPath('kpis.entries_allowed_today', 1)
-            ->assertJsonPath('kpis.entries_denied_today', 1)
-            ->assertJsonPath('kpis.computers_outside', 1);
+            ->assertJsonPath('scope', 'computers_only')
+            ->assertJsonMissingPath('kpis.entries_allowed_today')
+            ->assertJsonMissingPath('kpis.entries_denied_today')
+            ->assertJsonPath('kpis.computers_outside', 1)
+            ->assertJsonPath('kpis.computer_movements.value', 1)
+            ->assertJsonCount(1, 'recent_activity');
+
+        // IT Officer can view students read-only (no entry history) and cannot edit or upload photos.
+        $this->getJson('/api/students')->assertOk();
+        $this->getJson("/api/students/{$activeStudent->id}")
+            ->assertOk()
+            ->assertJsonCount(0, 'recent_verifications');
+        $this->putJson("/api/students/{$activeStudent->id}", ['full_name' => 'Blocked Edit'])->assertForbidden();
 
         $this->getJson('/api/reports/computer-movements')
             ->assertOk()
@@ -312,31 +323,7 @@ class DashboardReportsSettingsTest extends TestCase
             'status' => 'deactivated',
         ]);
 
-        // Computer movements: 1 exit + 1 return on pcInside (inside); 1 exit today on pcOutside at North Gate (outside)
-        ComputerMovement::create([
-            'computer_id' => $pcInside->id,
-            'scanned_serial' => 'SN-IN-1',
-            'owner_type' => 'student',
-            'student_id' => $student->id,
-            'movement_type' => 'exit',
-            'verification_result' => 'verified',
-            'checkpoint_id' => $mainGate->id,
-            'officer_id' => $itOfficer->id,
-            'movement_time' => $now->copy()->subDays(2),
-            'is_valid_movement' => true,
-        ]);
-        ComputerMovement::create([
-            'computer_id' => $pcInside->id,
-            'scanned_serial' => 'SN-IN-1',
-            'owner_type' => 'student',
-            'student_id' => $student->id,
-            'movement_type' => 'return',
-            'verification_result' => 'verified',
-            'checkpoint_id' => $mainGate->id,
-            'officer_id' => $itOfficer->id,
-            'movement_time' => $now->copy()->subDays(1),
-            'is_valid_movement' => true,
-        ]);
+        // Computer movements: pcInside has no exit (inside); 1 exit today on pcOutside at North Gate (outside)
         ComputerMovement::create([
             'computer_id' => $pcOutside->id,
             'scanned_serial' => 'SN-OUT-2',
@@ -369,7 +356,7 @@ class DashboardReportsSettingsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('kpis.allowed.value', 3)
             ->assertJsonPath('kpis.denied.value', 1)
-            ->assertJsonPath('kpis.computer_movements.value', 3)
+            ->assertJsonPath('kpis.computer_movements.value', 1)
             ->assertJsonCount(7, 'entries_series');
 
         $this->getJson('/api/dashboard?range=30d')
