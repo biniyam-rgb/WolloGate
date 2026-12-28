@@ -19,6 +19,8 @@ class Computer extends Model
         'owner_type',
         'student_id',
         'staff_member_id',
+        'owner_email',
+        'owner_phone',
         'registered_by',
         'registered_at',
         'status',
@@ -87,12 +89,10 @@ class Computer extends Model
     {
         $latest = $this->latestValidMovement;
 
-        if (! $latest) {
+        if (! $latest || $latest->movement_type !== 'exit') {
             return 'no_recorded_exit';
         }
 
-        return $latest->movement_type === 'exit'
-            ? 'recorded_outside'
-            : 'recorded_returned';
+        return 'recorded_outside';
     }
 }

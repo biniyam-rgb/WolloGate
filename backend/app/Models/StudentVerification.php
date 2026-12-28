@@ -18,6 +18,15 @@ class StudentVerification extends Model
         'verified_at',
         'result',
         'method',
+        'is_late_entry',
+        'is_curfew_blocked',
+        'minutes_late',
+        'late_reason',
+        'late_offense_number',
+        'late_penalty_status',
+        'late_review_note',
+        'late_reviewed_by',
+        'late_reviewed_at',
         'denial_or_warning_reason',
         'notes',
     ];
@@ -26,6 +35,11 @@ class StudentVerification extends Model
     {
         return [
             'verified_at' => 'datetime',
+            'is_late_entry' => 'boolean',
+            'is_curfew_blocked' => 'boolean',
+            'minutes_late' => 'integer',
+            'late_offense_number' => 'integer',
+            'late_reviewed_at' => 'datetime',
         ];
     }
 
@@ -42,5 +56,10 @@ class StudentVerification extends Model
     public function officer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'officer_id');
+    }
+
+    public function lateReviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'late_reviewed_by');
     }
 }
