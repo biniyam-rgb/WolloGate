@@ -25,7 +25,9 @@ class ComputerExitNotificationService
         $movement->loadMissing(['checkpoint', 'officer']);
 
         $owner = $computer->owner();
-        $recipientEmail = $owner?->email ? trim((string) $owner->email) : '';
+        $recipientEmail = $computer->owner_email && trim((string) $computer->owner_email) !== ''
+            ? trim((string) $computer->owner_email)
+            : ($owner?->email ? trim((string) $owner->email) : '');
 
         $timezone = SystemSetting::campusTimezone();
         $formattedTime = $movement->movement_time

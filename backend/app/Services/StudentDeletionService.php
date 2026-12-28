@@ -21,7 +21,7 @@ class StudentDeletionService
         }
 
         if (ComputerMovement::where('student_id', $student->id)->exists()) {
-            return "Cannot delete {$student->student_number} because they have computer exit/return movement logs. Change their academic status instead to preserve audit history.";
+            return "Cannot delete {$student->student_number} because they have computer exit movement logs. Change their academic status instead to preserve audit history.";
         }
 
         if (StudentVerification::where('student_id', $student->id)->exists()) {
