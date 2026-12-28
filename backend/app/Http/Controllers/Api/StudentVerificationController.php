@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdminAlert;
 use App\Models\Checkpoint;
 use App\Models\Student;
 use App\Models\StudentVerification;
 use App\Services\AuditLogger;
+use App\Services\CurfewPolicyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -16,6 +18,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StudentVerificationController extends Controller
 {
+    public function __construct(
+        private readonly CurfewPolicyService $curfewPolicy,
+    ) {}
+
     public function lookup(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -49,6 +55,8 @@ class StudentVerificationController extends Controller
         }
 
         if (! $student) {
+            $curfew = $this->curfewPolicy->evaluate(now(), null);
+
             return response()->json([
                 'found' => false,
                 'method' => $validated['method'],
@@ -56,8 +64,10 @@ class StudentVerificationController extends Controller
                 'extracted_student_number' => $extractedNumber,
                 'eligibility' => 'not_found',
                 'is_eligible' => false,
+                'curfew_blocked' => false,
                 'has_photo' => false,
                 'warning' => 'Student record not found in WolloGate. Entry cannot be allowed without an active student record.',
+                'curfew' => $curfew,
                 'checkpoint' => [
                     'id' => $checkpoint->id,
                     'code' => $checkpoint->code,
@@ -69,6 +79,8 @@ class StudentVerificationController extends Controller
 
         $hasPhoto = (bool) ($student->photo_path && Storage::disk('local')->exists($student->photo_path));
         $allowsEntry = (bool) ($student->statusDefinition?->allows_campus_entry ?? ($student->academic_status === 'active'));
+        $curfew = $this->curfewPolicy->evaluate(now(), $student);
+        $curfewBlocked = false;
 
         $eligibility = 'eligible';
         $warning = null;
@@ -81,6 +93,11 @@ class StudentVerificationController extends Controller
             $eligibility = $student->academic_status;
             $statusLabel = $student->statusDefinition?->name ?? ucfirst(str_replace('_', ' ', $student->academic_status));
             $warning = "Academic status is {$statusLabel}. Campus entry is restricted unless authorized.";
+        } elseif ($curfew['is_blocked']) {
+            $eligibility = 'curfew_blocked';
+            $allowsEntry = false;
+            $curfewBlocked = true;
+            $warning = $curfew['message'];
         } elseif (! $hasPhoto) {
             $eligibility = 'photo_unavailable';
             $warning = 'Official photo is not available. Follow approved manual identity check before allowing entry.';
@@ -93,8 +110,10 @@ class StudentVerificationController extends Controller
             'extracted_student_number' => $student->student_number,
             'eligibility' => $eligibility,
             'is_eligible' => $allowsEntry,
+            'curfew_blocked' => $curfewBlocked,
             'has_photo' => $hasPhoto,
             'warning' => $warning,
+            'curfew' => $curfew,
             'checkpoint' => [
                 'id' => $checkpoint->id,
                 'code' => $checkpoint->code,
@@ -128,6 +147,7 @@ class StudentVerificationController extends Controller
             'student_id' => ['nullable', 'integer', 'exists:students,id'],
             'method' => ['required', Rule::in(['barcode', 'manual_search'])],
             'decision' => ['required', Rule::in(['allow', 'reject'])],
+            'late_reason' => ['nullable', 'string', 'max:255'],
             'reason' => ['nullable', 'string', 'max:500'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -139,12 +159,14 @@ class StudentVerificationController extends Controller
             : null;
 
         $result = $validated['decision'] === 'allow' ? 'entry_allowed' : 'entry_denied';
+        $verifiedAt = now();
+        $curfew = $this->curfewPolicy->evaluate($verifiedAt, $student);
 
-        $isAuthorizedForEntry = $student !== null
+        $isAuthorizedByStatus = $student !== null
             && ! $student->is_temporary
             && (bool) ($student->statusDefinition?->allows_campus_entry ?? ($student->academic_status === 'active'));
 
-        if ($validated['decision'] === 'allow' && ! $isAuthorizedForEntry) {
+        if ($validated['decision'] === 'allow' && ! $isAuthorizedByStatus) {
             $statusLabel = $student
                 ? ($student->statusDefinition?->name ?? ucfirst(str_replace('_', ' ', $student->academic_status)))
                 : 'Unregistered / Not Found';
@@ -157,16 +179,43 @@ class StudentVerificationController extends Controller
             ], 422);
         }
 
+        if ($validated['decision'] === 'allow' && $curfew['is_blocked']) {
+            $lateLabel = $this->curfewPolicy->formatDuration((int) $curfew['minutes_late']);
+            $limitLabel = $this->curfewPolicy->formatDuration((int) $curfew['max_late_minutes']);
+
+            return response()->json([
+                'message' => "Entry is blocked: student arrived {$lateLabel} after curfew (limit is {$limitLabel}). Security Officers cannot allow entry.",
+                'errors' => [
+                    'decision' => ["Curfew hard-block prevents entry {$lateLabel} after curfew (max allowed: {$limitLabel})."],
+                ],
+            ], 422);
+        }
+
+        $isLateEntry = $student !== null && $isAuthorizedByStatus && $curfew['is_late'] && ! $curfew['is_blocked'] && $result === 'entry_allowed';
+        $isCurfewBlocked = $student !== null && $isAuthorizedByStatus && $curfew['is_blocked'];
+        $lateReason = isset($validated['late_reason']) ? trim((string) $validated['late_reason']) ?: null : null;
+
         $reason = isset($validated['reason']) ? trim((string) $validated['reason']) ?: null : null;
         if ($reason === null && $validated['decision'] === 'reject') {
             if (! $student) {
                 $reason = 'Student record not found; entry rejected at checkpoint.';
-            } elseif (! ($student->statusDefinition?->allows_campus_entry ?? ($student->academic_status === 'active'))) {
+            } elseif (! $isAuthorizedByStatus) {
                 $statusLabel = $student->statusDefinition?->name ?? $student->academic_status;
                 $reason = "Entry rejected (status: {$statusLabel}).";
+            } elseif ($isCurfewBlocked) {
+                $lateLabel = $this->curfewPolicy->formatDuration((int) $curfew['minutes_late']);
+                $limitLabel = $this->curfewPolicy->formatDuration((int) $curfew['max_late_minutes']);
+                $reason = "Blocked by curfew rule ({$lateLabel} after curfew; limit is {$limitLabel}).";
             } else {
                 $reason = 'Entry rejected by Security Officer at checkpoint.';
             }
+        }
+
+        $latePenaltyStatus = null;
+        if ($isCurfewBlocked) {
+            $latePenaltyStatus = 'blocked_denied';
+        } elseif ($isLateEntry) {
+            $latePenaltyStatus = 'pending_review';
         }
 
         // Version 1 records student ENTRY only with the officer-selected active checkpoint.
@@ -179,17 +228,56 @@ class StudentVerificationController extends Controller
             'direction' => 'entry',
             'checkpoint_id' => $checkpoint->id,
             'officer_id' => null,
-            'verified_at' => now(),
+            'verified_at' => $verifiedAt,
             'result' => $result,
             'method' => $validated['method'],
+            'is_late_entry' => $isLateEntry,
+            'is_curfew_blocked' => $isCurfewBlocked,
+            'minutes_late' => ($isLateEntry || $isCurfewBlocked) ? (int) $curfew['minutes_late'] : null,
+            'late_reason' => ($isLateEntry || $isCurfewBlocked) ? $lateReason : null,
+            'late_offense_number' => ($isLateEntry || $isCurfewBlocked) ? (int) $curfew['offense_number'] : null,
+            'late_penalty_status' => $latePenaltyStatus,
             'denial_or_warning_reason' => $reason,
             'notes' => isset($validated['notes']) ? trim((string) $validated['notes']) ?: null : null,
         ]);
 
+        if ($isLateEntry || $isCurfewBlocked) {
+            $lateLabel = $this->curfewPolicy->formatDuration((int) $curfew['minutes_late']);
+            $offenseNum = (int) $curfew['offense_number'];
+            $isRepeated = (bool) $curfew['is_repeated_offender'];
+
+            if ($isCurfewBlocked) {
+                $alertType = 'curfew_blocked';
+                $alertSeverity = 'danger';
+                $alertTitle = "Entry blocked (too late): {$student->full_name}";
+                $alertMessage = "{$student->student_number} was blocked at {$checkpoint->name} ({$lateLabel} past curfew; offense #{$offenseNum} in {$curfew['repeat_window_days']} days).";
+            } elseif ($isRepeated) {
+                $alertType = 'repeated_late_entry';
+                $alertSeverity = 'danger';
+                $alertTitle = "Repeatedly late (#{$offenseNum}): {$student->full_name}";
+                $alertMessage = "{$student->student_number} entered late at {$checkpoint->name} ({$lateLabel} past curfew; {$offenseNum} times in {$curfew['repeat_window_days']} days).".($lateReason ? " Reason: {$lateReason}." : '');
+            } else {
+                $alertType = 'late_entry';
+                $alertSeverity = 'warning';
+                $alertTitle = "Late entry: {$student->full_name}";
+                $alertMessage = "{$student->student_number} entered late at {$checkpoint->name} ({$lateLabel} past curfew).".($lateReason ? " Reason: {$lateReason}." : '');
+            }
+
+            AdminAlert::create([
+                'type' => $alertType,
+                'severity' => $alertSeverity,
+                'title' => $alertTitle,
+                'message' => $alertMessage,
+                'student_id' => $student->id,
+                'student_verification_id' => $verification->id,
+                'checkpoint_id' => $checkpoint->id,
+            ]);
+        }
+
         AuditLogger::log(
             action: $result === 'entry_allowed'
-                ? 'student_verification.allowed'
-                : 'student_verification.denied',
+                ? ($isLateEntry ? 'student_verification.late_allowed' : 'student_verification.allowed')
+                : ($isCurfewBlocked ? 'student_verification.curfew_blocked' : 'student_verification.denied'),
             request: $request,
             userId: null,
             checkpointId: $checkpoint->id,
@@ -200,16 +288,23 @@ class StudentVerificationController extends Controller
                 'method' => $verification->method,
                 'result' => $verification->result,
                 'direction' => 'entry',
+                'is_late_entry' => $isLateEntry,
+                'is_curfew_blocked' => $isCurfewBlocked,
+                'minutes_late' => $verification->minutes_late,
+                'late_offense_number' => $verification->late_offense_number,
+                'late_reason' => $lateReason,
             ],
             reason: $reason,
         );
 
         $verification->load(['student:id,student_number,full_name', 'checkpoint:id,code,name']);
 
+        $message = $result === 'entry_allowed'
+            ? ($isLateEntry ? 'Late student entry allowed, recorded, and Admin notified.' : 'Student entry allowed and recorded.')
+            : ($isCurfewBlocked ? 'Curfew hard-block recorded and Admin notified.' : 'Student entry rejected and recorded.');
+
         return response()->json([
-            'message' => $result === 'entry_allowed'
-                ? 'Student entry allowed and recorded.'
-                : 'Student entry rejected and recorded.',
+            'message' => $message,
             'verification' => $this->formatVerification($verification),
         ], 201);
     }
@@ -277,6 +372,12 @@ class StudentVerificationController extends Controller
             'direction' => $verification->direction,
             'method' => $verification->method,
             'result' => $verification->result,
+            'is_late_entry' => (bool) $verification->is_late_entry,
+            'is_curfew_blocked' => (bool) $verification->is_curfew_blocked,
+            'minutes_late' => $verification->minutes_late,
+            'late_reason' => $verification->late_reason,
+            'late_offense_number' => $verification->late_offense_number,
+            'late_penalty_status' => $verification->late_penalty_status,
             'reason' => $verification->denial_or_warning_reason,
             'notes' => $verification->notes,
             'verified_at' => $verification->verified_at?->toIso8601String(),

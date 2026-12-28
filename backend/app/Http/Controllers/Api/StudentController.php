@@ -22,9 +22,11 @@ class StudentController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $canViewEntries = (bool) $request->user()?->hasPermission('reports.view_all');
+
         $query = Student::query()
             ->with('statusDefinition:id,code,name,allows_campus_entry')
-            ->withCount(['computers', 'verifications'])
+            ->withCount($canViewEntries ? ['computers', 'verifications'] : ['computers'])
             ->orderBy('full_name');
 
         if ($search = trim((string) $request->query('search', ''))) {
@@ -65,7 +67,7 @@ class StudentController extends Controller
             ->get(['id', 'code', 'name', 'allows_campus_entry']);
 
         return response()->json([
-            'students' => collect($paginated->items())->map(fn (Student $s) => $this->formatStudent($s))->values(),
+            'students' => collect($paginated->items())->map(fn (Student $s) => $this->formatStudent($s, $canViewEntries))->values(),
             'meta' => [
                 'current_page' => $paginated->currentPage(),
                 'last_page' => $paginated->lastPage(),
@@ -161,17 +163,23 @@ class StudentController extends Controller
         ], 201);
     }
 
-    public function show(Student $student): JsonResponse
+    public function show(Request $request, Student $student): JsonResponse
     {
-        $student->load([
+        $canViewEntries = (bool) $request->user()?->hasPermission('reports.view_all');
+
+        $relations = [
             'statusDefinition:id,code,name,allows_campus_entry',
             'computers' => fn ($q) => $q->with('latestValidMovement')->orderByDesc('registered_at'),
-            'verifications' => fn ($q) => $q->with('checkpoint:id,code,name')->limit(15),
             'statusHistory' => fn ($q) => $q->with(['changedByUser:id,name,username', 'dataImport:id,file_name'])->limit(20),
-        ])->loadCount(['computers', 'verifications']);
+        ];
+        if ($canViewEntries) {
+            $relations['verifications'] = fn ($q) => $q->with('checkpoint:id,code,name')->limit(15);
+        }
+
+        $student->load($relations)->loadCount($canViewEntries ? ['computers', 'verifications'] : ['computers']);
 
         return response()->json([
-            'student' => $this->formatStudent($student),
+            'student' => $this->formatStudent($student, $canViewEntries),
             'computers' => $student->computers->map(fn (Computer $computer) => [
                 'id' => $computer->id,
                 'registration_code' => $computer->registration_code,
@@ -183,19 +191,21 @@ class StudentController extends Controller
                 'current_movement_state' => $computer->currentMovementState(),
                 'registered_at' => $computer->registered_at?->toIso8601String(),
             ])->values(),
-            'recent_verifications' => $student->verifications->map(fn (StudentVerification $item) => [
-                'id' => $item->id,
-                'scanned_value' => $item->scanned_value,
-                'method' => $item->method,
-                'result' => $item->result,
-                'reason' => $item->denial_or_warning_reason,
-                'verified_at' => $item->verified_at?->toIso8601String(),
-                'checkpoint' => $item->checkpoint ? [
-                    'id' => $item->checkpoint->id,
-                    'code' => $item->checkpoint->code,
-                    'name' => $item->checkpoint->name,
-                ] : null,
-            ])->values(),
+            'recent_verifications' => $canViewEntries
+                ? $student->verifications->map(fn (StudentVerification $item) => [
+                    'id' => $item->id,
+                    'scanned_value' => $item->scanned_value,
+                    'method' => $item->method,
+                    'result' => $item->result,
+                    'reason' => $item->denial_or_warning_reason,
+                    'verified_at' => $item->verified_at?->toIso8601String(),
+                    'checkpoint' => $item->checkpoint ? [
+                        'id' => $item->checkpoint->id,
+                        'code' => $item->checkpoint->code,
+                        'name' => $item->checkpoint->name,
+                    ] : null,
+                ])->values()
+                : [],
             'status_history' => $student->statusHistory->map(fn (StudentStatusHistory $item) => [
                 'id' => $item->id,
                 'previous_status' => $item->previous_status,
@@ -402,7 +412,7 @@ class StudentController extends Controller
         ]);
     }
 
-    private function formatStudent(Student $student): array
+    private function formatStudent(Student $student, bool $includeVerificationsCount = true): array
     {
         $hasPhoto = (bool) ($student->photo_path && Storage::disk('local')->exists($student->photo_path));
 
@@ -430,7 +440,7 @@ class StudentController extends Controller
             'has_photo' => $hasPhoto,
             'photo_url' => $hasPhoto ? "/api/students/{$student->id}/photo" : null,
             'computers_count' => $student->computers_count ?? 0,
-            'verifications_count' => $student->verifications_count ?? 0,
+            'verifications_count' => $includeVerificationsCount ? ($student->verifications_count ?? 0) : 0,
             'created_at' => $student->created_at?->toIso8601String(),
             'updated_at' => $student->updated_at?->toIso8601String(),
         ];

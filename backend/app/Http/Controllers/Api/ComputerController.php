@@ -85,6 +85,8 @@ class ComputerController extends Controller
             'computer_type' => ['sometimes', 'string', Rule::in(self::ALLOWED_TYPES)],
             'owner_type' => ['sometimes', Rule::in(['student'])],
             'student_id' => ['required', 'integer', 'exists:students,id'],
+            'owner_email' => ['nullable', 'email', 'max:255'],
+            'owner_phone' => ['nullable', 'string', 'max:50'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
@@ -97,11 +99,15 @@ class ComputerController extends Controller
         }
 
         $owner = Student::findOrFail($validated['student_id']);
+        $resolvedEmail = strtolower(trim((string) ($validated['owner_email'] ?? '')))
+            ?: strtolower(trim((string) ($owner->email ?? '')));
+        $resolvedPhone = trim((string) ($validated['owner_phone'] ?? ''))
+            ?: (trim((string) ($owner->phone ?? '')) ?: null);
 
-        if (! $owner->email || trim((string) $owner->email) === '') {
+        if ($resolvedEmail === '') {
             return response()->json([
-                'message' => 'Student email is required before registering a personal computer. Update the student record first.',
-                'errors' => ['student_id' => ['A student email address is required for computer registration.']],
+                'message' => 'Owner email is required before registering a personal computer.',
+                'errors' => ['owner_email' => ['An email address is required for computer registration.']],
             ], 422);
         }
 
@@ -128,7 +134,7 @@ class ComputerController extends Controller
 
         $actorId = $request->user()->id;
 
-        $computer = DB::transaction(function () use ($validated, $normalizedSerial, $owner, $actorId, $request): Computer {
+        $computer = DB::transaction(function () use ($validated, $normalizedSerial, $owner, $resolvedEmail, $resolvedPhone, $actorId, $request): Computer {
             $computer = Computer::create([
                 'registration_code' => $this->generateUniqueRegistrationCode(),
                 'serial_number' => $normalizedSerial,
@@ -138,6 +144,8 @@ class ComputerController extends Controller
                 'owner_type' => 'student',
                 'student_id' => $owner->id,
                 'staff_member_id' => null,
+                'owner_email' => $resolvedEmail,
+                'owner_phone' => $resolvedPhone,
                 'registered_by' => $actorId,
                 'registered_at' => now(),
                 'status' => 'active',
@@ -155,6 +163,8 @@ class ComputerController extends Controller
                     'owner_type' => $computer->owner_type,
                     'student_id' => $computer->student_id,
                     'staff_member_id' => $computer->staff_member_id,
+                    'owner_email' => $computer->owner_email,
+                    'owner_phone' => $computer->owner_phone,
                 ],
             );
 
@@ -162,7 +172,7 @@ class ComputerController extends Controller
         });
 
         $computer->load([
-            'student:id,student_number,full_name,email,department,photo_path,is_temporary',
+            'student:id,student_number,full_name,email,phone,department,photo_path,is_temporary',
             'staffMember:id,staff_number,full_name,email,department,photo_path,is_temporary',
             'registeredByUser:id,name,username',
             'latestValidMovement.checkpoint:id,code,name',
@@ -190,6 +200,8 @@ class ComputerController extends Controller
             'brand' => ['sometimes', 'required', 'string', 'max:120'],
             'model' => ['sometimes', 'required', 'string', 'max:120'],
             'computer_type' => ['sometimes', 'required', 'string', Rule::in(self::ALLOWED_TYPES)],
+            'owner_email' => ['sometimes', 'required', 'email', 'max:255'],
+            'owner_phone' => ['nullable', 'string', 'max:50'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
@@ -197,6 +209,8 @@ class ComputerController extends Controller
             'brand' => $computer->brand,
             'model' => $computer->model,
             'computer_type' => $computer->computer_type,
+            'owner_email' => $computer->owner_email,
+            'owner_phone' => $computer->owner_phone,
             'notes' => $computer->notes,
         ];
 
@@ -204,6 +218,12 @@ class ComputerController extends Controller
             'brand' => isset($validated['brand']) ? trim($validated['brand']) : $computer->brand,
             'model' => isset($validated['model']) ? trim($validated['model']) : $computer->model,
             'computer_type' => $validated['computer_type'] ?? $computer->computer_type,
+            'owner_email' => array_key_exists('owner_email', $validated)
+                ? strtolower(trim((string) $validated['owner_email']))
+                : $computer->owner_email,
+            'owner_phone' => array_key_exists('owner_phone', $validated)
+                ? (trim((string) $validated['owner_phone']) ?: null)
+                : $computer->owner_phone,
             'notes' => array_key_exists('notes', $validated)
                 ? (trim((string) $validated['notes']) ?: null)
                 : $computer->notes,
@@ -219,12 +239,14 @@ class ComputerController extends Controller
                 'brand' => $computer->brand,
                 'model' => $computer->model,
                 'computer_type' => $computer->computer_type,
+                'owner_email' => $computer->owner_email,
+                'owner_phone' => $computer->owner_phone,
                 'notes' => $computer->notes,
             ],
         );
 
         $computer->load([
-            'student:id,student_number,full_name,email,department,photo_path,is_temporary',
+            'student:id,student_number,full_name,email,phone,department,photo_path,is_temporary',
             'staffMember:id,staff_number,full_name,email,department,photo_path,is_temporary',
             'registeredByUser:id,name,username',
             'latestValidMovement.checkpoint:id,code,name',
@@ -238,6 +260,16 @@ class ComputerController extends Controller
 
     public function deactivate(Request $request, Computer $computer): JsonResponse
     {
+        $user = $request->user();
+        $allowAnyOfficer = SystemSetting::where('key', 'it_officer_can_update_any_computer')->value('value');
+        $restrictToOwnerOfficer = $allowAnyOfficer === '0';
+
+        if ($restrictToOwnerOfficer && ! $user->hasRole('admin') && $computer->registered_by !== $user->id) {
+            return response()->json([
+                'message' => 'Policy restricts deactivation to the registering IT Officer or System Administrator.',
+            ], 403);
+        }
+
         if ($computer->status === 'inactive') {
             return response()->json([
                 'message' => 'This computer registration is already inactive.',
@@ -365,7 +397,7 @@ class ComputerController extends Controller
             'checkpoint_id' => ['required', 'integer', 'exists:checkpoints,id'],
             'scanned_serial' => ['required', 'string', 'max:255'],
             'computer_id' => ['nullable', 'integer', 'exists:computers,id'],
-            'movement_type' => ['required', Rule::in(['exit', 'return'])],
+            'movement_type' => ['required', Rule::in(['exit'])],
             'verification_result' => ['required', Rule::in(self::ALLOWED_VERIFICATION_RESULTS)],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -439,7 +471,7 @@ class ComputerController extends Controller
         ]);
 
         $notificationLog = null;
-        if ($computer && $isValidMovement && $movement->movement_type === 'exit') {
+        if ($computer && $isValidMovement) {
             $notificationLog = $this->notificationService->queueExitNotification(
                 $movement,
                 $computer,
@@ -449,9 +481,7 @@ class ComputerController extends Controller
 
         return response()->json([
             'message' => $isValidMovement
-                ? ($movement->movement_type === 'exit'
-                    ? 'Computer exit verified and recorded. Owner notification processed.'
-                    : 'Computer return verified and recorded.')
+                ? 'Computer exit verified and recorded. Owner notification processed.'
                 : 'Computer verification warning logged.',
             'movement' => $this->formatMovement($movement),
             'notification' => $notificationLog ? [
@@ -514,6 +544,8 @@ class ComputerController extends Controller
             'model' => $computer->model,
             'computer_type' => $computer->computer_type,
             'owner_type' => $computer->owner_type,
+            'owner_email' => $computer->owner_email ?: $owner?->email,
+            'owner_phone' => $computer->owner_phone ?: $owner?->phone,
             'status' => $computer->status,
             'current_movement_state' => $computer->currentMovementState(),
             'registered_at' => $computer->registered_at?->toIso8601String(),
@@ -532,7 +564,8 @@ class ComputerController extends Controller
                     ? ($owner->staff_number ?: "STF-{$owner->id}")
                     : $owner->student_number,
                 'full_name' => $owner->full_name,
-                'email' => $owner->email,
+                'email' => $computer->owner_email ?: $owner->email,
+                'phone' => $computer->owner_phone ?: ($owner->phone ?? null),
                 'department' => $owner->department,
                 'is_temporary' => (bool) $owner->is_temporary,
                 'has_photo' => $hasPhoto,
