@@ -1,7 +1,33 @@
+import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/authContext';
+import AdminAlertsBell from './AdminAlertsBell';
+import {
+  AuditLogsIcon,
+  CheckpointsIcon,
+  ComputersIcon,
+  ImportIcon,
+  OverviewIcon,
+  ProfileIcon,
+  ReportsIcon,
+  SettingsIcon,
+  SidebarToggleIcon,
+  StaffIcon,
+  StudentsIcon,
+} from './NavIcons';
 import ProtectedPhoto from './ProtectedPhoto';
 import ThemeToggle from './ThemeToggle';
+
+const SIDEBAR_STORAGE_KEY = 'wollogate-sidebar-collapsed';
+
+function readInitialCollapsed() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function getInitials(name = '') {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -17,6 +43,19 @@ export default function AppShell({
 }) {
   const { user, logout, hasPermission } = useAuth();
   const navigate = useNavigate();
+  const [collapsed, setCollapsed] = useState(readInitialCollapsed);
+
+  function toggleSidebar() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  }
 
   async function handleLogout() {
     await logout();
@@ -24,26 +63,41 @@ export default function AppShell({
   }
 
   const navClass = ({ isActive }) =>
-    `flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition ${
+    `flex items-center rounded-lg text-sm font-medium transition ${
+      collapsed ? 'md:justify-center md:px-2 px-3 py-2.5 gap-3 md:gap-0' : 'gap-3 px-3 py-2'
+    } ${
       isActive
         ? 'bg-[#1b3f63] text-white border border-[#2f5d8c]'
-        : 'text-slate-300 hover:bg-[#153554] hover:text-white'
+        : 'text-slate-300 hover:bg-[#153554] hover:text-white border border-transparent'
     }`;
 
+  const labelClass = collapsed ? 'md:hidden whitespace-nowrap truncate' : 'whitespace-nowrap truncate';
   const canManageCheckpoints = hasPermission('checkpoints.manage');
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#f4f6f9] text-slate-900">
-      <aside className="w-full md:w-64 md:sticky md:top-0 md:h-screen md:overflow-y-auto bg-[#0f2942] text-white flex flex-col justify-between shrink-0">
+      <aside
+        className={`w-full ${
+          collapsed ? 'md:w-[72px]' : 'md:w-64'
+        } md:sticky md:top-0 md:h-screen md:overflow-y-auto md:overflow-x-hidden bg-[#0f2942] text-white flex flex-col justify-between shrink-0 transition-[width] duration-200 ease-out`}
+      >
         <div>
-          <div className="px-5 py-5 border-b border-white/10">
-            <Link to="/dashboard" className="flex items-center gap-3">
+          <div
+            className={`py-5 border-b border-white/10 ${
+              collapsed ? 'px-4 md:px-0 flex md:justify-center' : 'px-5'
+            }`}
+          >
+            <Link
+              to="/dashboard"
+              title="WolloGate"
+              className={`flex items-center gap-3 ${collapsed ? 'md:justify-center' : ''}`}
+            >
               <img
                 src="/wollo-university-logo.png"
                 alt="Wollo University"
                 className="h-9 w-9 rounded-full object-cover bg-white p-0.5 shrink-0"
               />
-              <span className="text-lg font-bold tracking-tight">
+              <span className={`text-lg font-bold tracking-tight ${collapsed ? 'md:hidden' : ''}`}>
                 Wollo<span className="text-[#f5b700]">Gate</span>
               </span>
             </Link>
@@ -51,71 +105,84 @@ export default function AppShell({
 
           {user && (
             <nav className="p-3 space-y-1">
-              <NavLink to="/dashboard" className={navClass}>
-                <span>Overview</span>
+              <NavLink to="/dashboard" title="Overview" className={navClass}>
+                <OverviewIcon />
+                <span className={labelClass}>Overview</span>
               </NavLink>
 
               {(hasPermission('students.view') || hasPermission('students.manage')) && (
-                <NavLink to="/students" className={navClass}>
-                  <span>Students</span>
+                <NavLink to="/students" title="Students" className={navClass}>
+                  <StudentsIcon />
+                  <span className={labelClass}>Students</span>
                 </NavLink>
               )}
 
               {(hasPermission('computers.manage') || hasPermission('computers.exit_return')) && (
-                <NavLink to="/computers" className={navClass}>
-                  <span>Computers</span>
+                <NavLink to="/computers" title="Computers" className={navClass}>
+                  <ComputersIcon />
+                  <span className={labelClass}>Computers</span>
                 </NavLink>
               )}
 
               {canManageCheckpoints && (
-                <NavLink to="/checkpoints" className={navClass}>
-                  <span>Checkpoints</span>
+                <NavLink to="/checkpoints" title="Checkpoints" className={navClass}>
+                  <CheckpointsIcon />
+                  <span className={labelClass}>Checkpoints</span>
                 </NavLink>
               )}
 
               {hasPermission('staff.manage') && (
-                <NavLink to="/staff" className={navClass}>
-                  <span>Staff accounts</span>
+                <NavLink to="/staff" title="Staff accounts" className={navClass}>
+                  <StaffIcon />
+                  <span className={labelClass}>Staff accounts</span>
                 </NavLink>
               )}
 
               {(hasPermission('students.import') || hasPermission('students.import_assigned')) && (
-                <NavLink to="/imports" className={navClass}>
-                  <span>Import</span>
+                <NavLink to="/imports" title="Import" className={navClass}>
+                  <ImportIcon />
+                  <span className={labelClass}>Import</span>
                 </NavLink>
               )}
 
               {(hasPermission('reports.view_all') || hasPermission('reports.view_registration')) && (
-                <NavLink to="/reports" className={navClass}>
-                  <span>Reports</span>
+                <NavLink to="/reports" title="Reports" className={navClass}>
+                  <ReportsIcon />
+                  <span className={labelClass}>Reports</span>
                 </NavLink>
               )}
 
               {(hasPermission('audit_logs.view_all') || hasPermission('audit_logs.view_own')) && (
-                <NavLink to="/audit-logs" className={navClass}>
-                  <span>Audit logs</span>
+                <NavLink to="/audit-logs" title="Audit logs" className={navClass}>
+                  <AuditLogsIcon />
+                  <span className={labelClass}>Audit logs</span>
                 </NavLink>
               )}
 
               {hasPermission('settings.manage') && (
-                <NavLink to="/settings" className={navClass}>
-                  <span>Settings</span>
+                <NavLink to="/settings" title="Settings" className={navClass}>
+                  <SettingsIcon />
+                  <span className={labelClass}>Settings</span>
                 </NavLink>
               )}
 
-              <NavLink to="/profile" className={navClass}>
-                <span>My profile</span>
+              <NavLink to="/profile" title="My profile" className={navClass}>
+                <ProfileIcon />
+                <span className={labelClass}>My profile</span>
               </NavLink>
             </nav>
           )}
         </div>
 
         {user && (
-          <div className="p-4 border-t border-white/10">
+          <div className={collapsed ? 'p-4 md:p-3 border-t border-white/10' : 'p-4 border-t border-white/10'}>
             <button
               type="button"
               onClick={handleLogout}
-              className="group w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white/8 hover:bg-rose-500/20 border border-white/15 hover:border-rose-400/45 px-4 py-2.5 text-sm font-semibold text-slate-100 hover:text-rose-200 shadow-xs active:scale-[0.99] transition duration-150 cursor-pointer"
+              title="Sign out"
+              className={`group w-full inline-flex items-center justify-center rounded-xl bg-white/8 hover:bg-rose-500/20 border border-white/15 hover:border-rose-400/45 py-2.5 text-sm font-semibold text-slate-100 hover:text-rose-200 shadow-xs active:scale-[0.99] transition duration-150 cursor-pointer ${
+                collapsed ? 'gap-2.5 md:gap-0 px-4 md:px-0' : 'gap-2.5 px-4'
+              }`}
             >
               <svg
                 className="h-4 w-4 text-slate-300 group-hover:text-rose-300 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0"
@@ -131,7 +198,7 @@ export default function AppShell({
                 <polyline points="16 17 21 12 16 7" />
                 <line x1="21" x2="9" y1="12" y2="12" />
               </svg>
-              <span>Sign out</span>
+              <span className={collapsed ? 'md:hidden' : ''}>Sign out</span>
             </button>
           </div>
         )}
@@ -140,6 +207,15 @@ export default function AppShell({
       <div className="flex-1 flex flex-col min-w-0">
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] px-6 py-3 flex items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="hidden md:inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300 text-slate-600 hover:text-slate-900 transition cursor-pointer shrink-0"
+            >
+              <SidebarToggleIcon collapsed={collapsed} />
+            </button>
             <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
               {title}
             </h1>
@@ -151,6 +227,7 @@ export default function AppShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0 ml-auto">
+            <AdminAlertsBell />
             <ThemeToggle variant="icon" />
 
             {user && (
