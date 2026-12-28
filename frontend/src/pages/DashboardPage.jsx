@@ -88,16 +88,19 @@ export default function DashboardPage() {
     let active = true;
 
     async function init() {
+      setError('');
       try {
         const data = await apiRequest(buildDashboardUrl(range, checkpointId));
         if (!active) return;
         setSummary(data);
-        setError('');
       } catch (err) {
         if (!active) return;
         setError(err.message || 'Unable to load dashboard summary.');
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     }
 
@@ -108,6 +111,7 @@ export default function DashboardPage() {
   }, [range, checkpointId, buildDashboardUrl]);
 
   const kpis = summary?.kpis || {};
+  const isFullDashboard = hasPermission('dashboard.full') && summary?.scope !== 'computers_only';
   const allowedCard = kpis.allowed || {};
   const deniedCard = kpis.denied || {};
   const movementsCard = kpis.computer_movements || {};
@@ -121,6 +125,7 @@ export default function DashboardPage() {
   const peakHourWindow = summary?.peak_hour_window || null;
   const recentActivity = summary?.recent_activity || [];
   const systemHealth = summary?.system_health || [];
+  const needsAttention = summary?.needs_attention || [];
 
   const maxCheckpointCount = Math.max(
     1,
@@ -144,9 +149,9 @@ export default function DashboardPage() {
                 key={opt.id}
                 type="button"
                 onClick={() => {
-                  setRange(opt.id);
+                  if (opt.id === range) return;
                   setRefreshing(true);
-                  loadDashboard(opt.id, checkpointId, true);
+                  setRange(opt.id);
                 }}
                 className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition ${
                   range === opt.id
@@ -164,8 +169,9 @@ export default function DashboardPage() {
             value={checkpointId}
             onChange={(e) => {
               const next = e.target.value;
+              if (next === checkpointId) return;
+              setRefreshing(true);
               setCheckpointId(next);
-              loadDashboard(range, next, true);
             }}
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs cursor-pointer"
           >
@@ -203,68 +209,106 @@ export default function DashboardPage() {
       )}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Entries Allowed
-          </p>
-          {loading ? (
-            <KpiCardSkeleton />
-          ) : (
-            <>
-              <p className="text-3xl font-bold text-slate-900">
-                {allowedCard.value ?? kpis.entries_allowed_today ?? 0}
+        {isFullDashboard ? (
+          <>
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Entries Allowed
               </p>
-              <div className="flex items-center justify-between text-xs">
-                <span className={`font-semibold ${deltaTextClass(allowedCard.delta, true)}`}>
-                  {allowedCard.delta_label || '0'}
-                </span>
-                <span className="text-slate-400">
-                  {allowedCard.comparison_label || 'vs yesterday'}
-                </span>
-              </div>
-              <Sparkline values={allowedCard.sparkline} color="#15803d" />
-            </>
-          )}
-        </div>
+              {loading ? (
+                <KpiCardSkeleton />
+              ) : (
+                <>
+                  <p className="text-3xl font-bold text-slate-900">
+                    {allowedCard.value ?? kpis.entries_allowed_today ?? 0}
+                  </p>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={`font-semibold ${deltaTextClass(allowedCard.delta, true)}`}>
+                      {allowedCard.delta_label || '0'}
+                    </span>
+                    <span className="text-slate-400">
+                      {allowedCard.comparison_label || 'vs yesterday'}
+                    </span>
+                  </div>
+                  <Sparkline values={allowedCard.sparkline} color="#15803d" />
+                </>
+              )}
+            </div>
+
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Entries Denied
+              </p>
+              {loading ? (
+                <KpiCardSkeleton />
+              ) : (
+                <>
+                  <p className="text-3xl font-bold text-slate-900">
+                    {deniedCard.value ?? kpis.entries_denied_today ?? 0}
+                  </p>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={`font-semibold ${deltaTextClass(deniedCard.delta, false)}`}>
+                      {deniedCard.delta_label || '0 change'}
+                    </span>
+                    <span className="text-slate-400">
+                      {deniedCard.comparison_label || 'vs yesterday'}
+                    </span>
+                  </div>
+                  <Sparkline values={deniedCard.sparkline} color="#991b1b" />
+                </>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Active Computers
+              </p>
+              {loading ? (
+                <KpiCardSkeleton />
+              ) : (
+                <>
+                  <p className="text-3xl font-bold text-slate-900">
+                    {kpis.active_computers ?? 0}
+                  </p>
+                  <p className="text-xs text-slate-400">Registered student laptops</p>
+                </>
+              )}
+            </div>
+
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Active Checkpoints
+              </p>
+              {loading ? (
+                <KpiCardSkeleton />
+              ) : (
+                <>
+                  <p className="text-3xl font-bold text-slate-900">
+                    {kpis.active_checkpoints ?? 0}
+                  </p>
+                  <p className="text-xs text-slate-400">Gates accepting verifications</p>
+                </>
+              )}
+            </div>
+          </>
+        )}
 
         <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Entries Denied
+            Computer Exits
           </p>
           {loading ? (
             <KpiCardSkeleton />
           ) : (
             <>
               <p className="text-3xl font-bold text-slate-900">
-                {deniedCard.value ?? kpis.entries_denied_today ?? 0}
-              </p>
-              <div className="flex items-center justify-between text-xs">
-                <span className={`font-semibold ${deltaTextClass(deniedCard.delta, false)}`}>
-                  {deniedCard.delta_label || '0 change'}
-                </span>
-                <span className="text-slate-400">
-                  {deniedCard.comparison_label || 'vs yesterday'}
-                </span>
-              </div>
-              <Sparkline values={deniedCard.sparkline} color="#991b1b" />
-            </>
-          )}
-        </div>
-
-        <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Computer Movements
-          </p>
-          {loading ? (
-            <KpiCardSkeleton />
-          ) : (
-            <>
-              <p className="text-3xl font-bold text-slate-900">
-                {movementsCard.value ?? 0}
+                {movementsCard.exits ?? movementsCard.value ?? 0}
               </p>
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-[#0f2942]">
-                  {movementsCard.exits ?? 0} exits · {movementsCard.returns ?? 0} returns
+                  {movementsCard.delta_label || '0 change'}
                 </span>
                 <span className="text-slate-400">
                   {movementsCard.comparison_label || 'vs yesterday'}
@@ -300,59 +344,73 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      <div className="grid gap-6 lg:grid-cols-12">
-        <section className="lg:col-span-7 rounded-2xl bg-white p-6 border border-slate-200 shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900">{entriesTitle}</h2>
-            <div className="flex items-center gap-4 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-[#0f2942]" />
-                Allowed
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-[#991b1b]" />
-                Denied
-              </span>
+      {isFullDashboard && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          <section className="lg:col-span-7 rounded-2xl bg-white p-6 border border-slate-200 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">{entriesTitle}</h2>
+              <div className="flex items-center gap-4 text-xs text-slate-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#0f2942]" />
+                  Allowed
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#991b1b]" />
+                  Denied
+                </span>
+              </div>
             </div>
-          </div>
 
-          {loading ? (
-            <LineChartSkeleton />
-          ) : (
-            <EntriesLineChart series={entriesSeries} peak={entriesPeak} range={range} />
-          )}
-        </section>
+            {loading ? (
+              <LineChartSkeleton />
+            ) : (
+              <EntriesLineChart series={entriesSeries} peak={entriesPeak} range={range} />
+            )}
+          </section>
 
-        <section className="lg:col-span-5 rounded-2xl bg-white p-6 border border-slate-200 shadow-xs space-y-5 flex flex-col justify-between">
+          <section className="lg:col-span-5 rounded-2xl bg-white p-6 border border-slate-200 shadow-xs space-y-5 flex flex-col justify-between">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Registered computers</h2>
+              <p className="text-xs text-slate-500">
+                Current recorded exit status across all registered student PCs
+              </p>
+            </div>
+
+            {loading ? (
+              <DonutChartSkeleton />
+            ) : (
+              <ComputersDonutChart breakdown={computerBreakdown} />
+            )}
+          </section>
+        </div>
+      )}
+
+      {!isFullDashboard && (
+        <section className="rounded-2xl bg-white p-6 border border-slate-200 shadow-xs space-y-5">
           <div>
             <h2 className="text-base font-bold text-slate-900">Registered computers</h2>
             <p className="text-xs text-slate-500">
-              Current campus possession status across all registered PCs
+              Current recorded exit status across all registered student PCs
             </p>
           </div>
-
           {loading ? (
             <DonutChartSkeleton />
           ) : (
             <ComputersDonutChart breakdown={computerBreakdown} />
           )}
         </section>
-      </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         <section className="lg:col-span-7 rounded-2xl bg-white p-6 border border-slate-200 shadow-xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-slate-900">
-              Computer exits and returns, last 7 days
+              Computer exits, last 7 days
             </h2>
             <div className="flex items-center gap-4 text-xs text-slate-600">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-[#0f2942]" />
                 Exits
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-[#eab308]" />
-                Returns
               </span>
             </div>
           </div>
@@ -424,7 +482,9 @@ export default function DashboardPage() {
             <TableSkeletonRows rows={5} columns={5} />
           ) : recentActivity.length === 0 ? (
             <p className="text-xs text-slate-500 py-4">
-              No student entries or computer verifications recorded yet.
+              {isFullDashboard
+                ? 'No student entries or computer verifications recorded yet.'
+                : 'No computer verifications recorded yet.'}
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -477,9 +537,11 @@ export default function DashboardPage() {
               Signed in as <strong className="text-slate-800">{user?.name}</strong> (
               {user?.role?.name})
             </span>
-            <Link to="/checkpoint" className="font-semibold text-[#0f2942] hover:underline">
-              Open Shared Gate Screen (/checkpoint) &rarr;
-            </Link>
+            {isFullDashboard && (
+              <Link to="/checkpoint" className="font-semibold text-[#0f2942] hover:underline">
+                Open Shared Gate Screen (/checkpoint) &rarr;
+              </Link>
+            )}
           </div>
         </section>
 
@@ -491,19 +553,61 @@ export default function DashboardPage() {
               <HealthListSkeleton rows={5} />
             ) : (
               <div className="divide-y divide-slate-100">
-                {systemHealth.map((item) => (
-                  <Link
-                    key={item.id}
-                    to={item.to}
-                    className="py-2.5 flex items-center justify-between gap-3 text-sm hover:bg-slate-50 rounded-lg px-1.5 -mx-1.5 transition"
-                  >
-                    <span className="inline-flex items-center gap-2.5 text-slate-700">
-                      <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${healthDotClass(item.status)}`} />
+                {systemHealth.map((item) => {
+                  const rowContent = (
+                    <>
+                      <span className="inline-flex items-center gap-2.5 text-slate-700">
+                        <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${healthDotClass(item.status)}`} />
+                        {item.label}
+                      </span>
+                      <span className="text-xs font-medium text-slate-600">{item.value}</span>
+                    </>
+                  );
+
+                  if (!item.to) {
+                    return (
+                      <div
+                        key={item.id}
+                        className="py-2.5 flex items-center justify-between gap-3 text-sm px-1.5 -mx-1.5"
+                      >
+                        {rowContent}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <Link
+                      key={item.id}
+                      to={item.to}
+                      className="py-2.5 flex items-center justify-between gap-3 text-sm hover:bg-slate-50 rounded-lg px-1.5 -mx-1.5 transition"
+                    >
+                      {rowContent}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+
+            {!loading && needsAttention.length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Needs attention
+                </p>
+                {needsAttention.map((item) => {
+                  const badgeCls = `block rounded-lg border px-3 py-2 text-xs font-medium ${toneBadgeClass(item.tone)}`;
+                  if (!item.to) {
+                    return (
+                      <div key={item.id} className={badgeCls}>
+                        {item.label}
+                      </div>
+                    );
+                  }
+                  return (
+                    <Link key={item.id} to={item.to} className={`${badgeCls} hover:opacity-90 transition`}>
                       {item.label}
-                    </span>
-                    <span className="text-xs font-medium text-slate-600">{item.value}</span>
-                  </Link>
-                ))}
+                    </Link>
+                  );
+                })}
               </div>
             )}
           </div>

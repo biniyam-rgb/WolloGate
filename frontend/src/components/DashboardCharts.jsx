@@ -290,8 +290,8 @@ export function ComputersDonutChart({ breakdown = {} }) {
   const circumference = 2 * Math.PI * radius;
 
   const segments = [
-    { key: 'inside', label: 'Inside campus', value: inside, color: '#0f2942' },
-    { key: 'outside', label: 'Outside campus', value: outside, color: '#eab308' },
+    { key: 'inside', label: 'No exit recorded', value: inside, color: '#0f2942' },
+    { key: 'outside', label: 'Recorded outside', value: outside, color: '#eab308' },
     { key: 'inactive', label: 'Inactive', value: inactive, color: '#cbd5e1' },
   ];
 
@@ -371,19 +371,19 @@ export function MovementsBarChart({ days = [] }) {
   const plotH = h - padT - padB;
 
   const safeDays = days.length > 0 ? days : [];
-  const maxRaw = Math.max(0, ...safeDays.flatMap((d) => [d.exits || 0, d.returns || 0]));
+  const maxRaw = Math.max(0, ...safeDays.map((d) => d.exits || 0));
   const { yMax, yTicks } = niceScale(maxRaw);
   const yFor = (v) => padT + plotH - (v / yMax) * plotH;
 
   const groupWidth = safeDays.length > 0 ? plotW / safeDays.length : plotW;
-  const barW = Math.min(20, Math.max(10, groupWidth * 0.28));
+  const barW = Math.min(28, Math.max(12, groupWidth * 0.4));
 
   return (
     <div className="space-y-2">
       <div className="text-xs text-slate-500 min-h-5">
         {hoveredDay
-          ? `${hoveredDay.label}: ${hoveredDay.exits} exit(s) · ${hoveredDay.returns} return(s)`
-          : 'Daily exit and return verifications across the last 7 days'}
+          ? `${hoveredDay.label}: ${hoveredDay.exits} exit(s)`
+          : 'Daily verified computer exits across the last 7 days'}
       </div>
 
       <svg
@@ -407,8 +407,6 @@ export function MovementsBarChart({ days = [] }) {
           const centerX = padL + idx * groupWidth + groupWidth / 2;
           const exitY = yFor(day.exits || 0);
           const exitH = padT + plotH - exitY;
-          const returnY = yFor(day.returns || 0);
-          const returnH = padT + plotH - returnY;
 
           return (
             <g
@@ -417,20 +415,12 @@ export function MovementsBarChart({ days = [] }) {
               className="cursor-default"
             >
               <rect
-                x={centerX - barW - 2}
+                x={centerX - barW / 2}
                 y={exitH > 0 ? exitY : padT + plotH - 1}
                 width={barW}
                 height={Math.max(1, exitH)}
                 rx="3"
                 fill="#0f2942"
-              />
-              <rect
-                x={centerX + 2}
-                y={returnH > 0 ? returnY : padT + plotH - 1}
-                width={barW}
-                height={Math.max(1, returnH)}
-                rx="3"
-                fill="#eab308"
               />
               <text
                 x={centerX}
