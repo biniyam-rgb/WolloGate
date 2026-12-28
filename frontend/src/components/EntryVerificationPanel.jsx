@@ -3,11 +3,19 @@ import { useDisplayPreferences } from '../context/displayPreferencesContext';
 import { checkpointRequest } from '../lib/checkpointApi';
 import { decodeBarcodeImageFile } from '../lib/decodeBarcodeImage';
 import { ButtonSpinner } from './LoadingUI';
+import PhoneScannerModal from './PhoneScannerModal';
 import ProtectedPhoto from './ProtectedPhoto';
 
 const CameraBarcodeScanner = lazy(() => import('./CameraBarcodeScanner'));
 
 const AUTO_RESET_SECONDS = 5;
+const LATE_REASON_CHIPS = [
+  'Transport delay',
+  'Library / Study',
+  'Medical',
+  'Permission slip',
+  'Other',
+];
 const SCAN_MAX_GAP_MS = 60;
 const SCAN_AUTO_SUBMIT_GAP_MS = 45;
 const SCAN_MIN_LENGTH = 3;
@@ -18,6 +26,7 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'D
 
 export default function EntryVerificationPanel({
   checkpoint,
+  initialCurfew = null,
   onCheckpointInvalid,
   onOfflineError,
 }) {
@@ -37,6 +46,7 @@ export default function EntryVerificationPanel({
   const [submittingDecision, setSubmittingDecision] = useState(false);
 
   const [lookupResult, setLookupResult] = useState(null);
+  const [lateReason, setLateReason] = useState('');
   const [decisionNote, setDecisionNote] = useState('');
   const [confirmedDecision, setConfirmedDecision] = useState(null);
   const [resetSecondsLeft, setResetSecondsLeft] = useState(0);
@@ -366,12 +376,14 @@ export default function EntryVerificationPanel({
           student_id: lookupResult.student?.id ?? null,
           method: lookupResult.method,
           decision,
+          late_reason: lateReason.trim() || null,
           reason: decisionNote.trim() || null,
         }),
       });
 
       setConfirmedDecision(data.verification);
       setLookupResult(null);
+      setLateReason('');
       setDecisionNote('');
       setQuery('');
       setResetSecondsLeft(AUTO_RESET_SECONDS);
@@ -405,10 +417,22 @@ export default function EntryVerificationPanel({
         box: 'bg-rose-50 border-rose-200 text-rose-900',
         title: 'STUDENT RECORD NOT FOUND',
       };
+    } else if (lookupResult.curfew_blocked) {
+      statusBanner = {
+        box: 'bg-rose-50 border-rose-300 text-rose-900',
+        title: 'ENTRY BLOCKED — EXCEEDED MAXIMUM LATE TIME',
+      };
     } else if (!lookupResult.is_eligible) {
       statusBanner = {
         box: 'bg-rose-50 border-rose-200 text-rose-900',
         title: `ENTRY RESTRICTED — ${lookupResult.student?.academic_status_name?.toUpperCase()}`,
+      };
+    } else if (lookupResult.curfew?.is_late) {
+      statusBanner = {
+        box: 'bg-amber-50 border-amber-300 text-amber-900',
+        title: lookupResult.curfew.is_repeated_offender
+          ? `LATE ENTRY — REPEATED OFFENSE #${lookupResult.curfew.offense_number}`
+          : 'LATE ENTRY — ALLOWED WITH ADMIN ALERT',
       };
     } else if (!lookupResult.has_photo) {
       statusBanner = {
@@ -423,8 +447,29 @@ export default function EntryVerificationPanel({
     }
   }
 
+  const activeCurfew = lookupResult?.curfew || initialCurfew;
+
   return (
     <div className="space-y-6">
+      {activeCurfew?.enabled && activeCurfew?.is_late && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
+            activeCurfew.is_blocked
+              ? 'border-rose-300 bg-rose-50 text-rose-800'
+              : 'border-amber-300 bg-amber-50 text-amber-900'
+          }`}
+        >
+          <span>
+            {activeCurfew.is_blocked
+              ? `Curfew hard-block active (${activeCurfew.minutes_late} min past ${activeCurfew.start_time}; limit is ${activeCurfew.max_late_minutes} min). Entry cannot be allowed.`
+              : `Curfew active — late entries allowed (${activeCurfew.minutes_late} min past ${activeCurfew.start_time}; ${activeCurfew.minutes_remaining_before_block} min until hard block).`}
+          </span>
+          <span className="font-mono opacity-80">
+            Cutoff: {activeCurfew.start_time} · Limit: {activeCurfew.max_late_minutes} min
+          </span>
+        </div>
+      )}
+
       <section className="rounded-xl bg-white p-5 border border-slate-200 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label
@@ -436,29 +481,45 @@ export default function EntryVerificationPanel({
               : 'Manual student search by university ID number'}
           </label>
 
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => switchMethod('barcode')}
-              className={`rounded-md px-3 py-1 font-semibold cursor-pointer transition ${
-                method === 'barcode'
-                  ? 'bg-[#0f2942] text-white'
-                  : 'text-slate-700 hover:text-slate-900'
-              }`}
-            >
-              Barcode Scan
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMethod('manual_search')}
-              className={`rounded-md px-3 py-1 font-semibold cursor-pointer transition ${
-                method === 'manual_search'
-                  ? 'bg-[#0f2942] text-white'
-                  : 'text-slate-700 hover:text-slate-900'
-              }`}
-            >
-              Manual ID Search
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <PhoneScannerModal
+              key={`student_entry:${checkpoint?.id || 'default'}`}
+              mode="student_entry"
+              label={checkpoint?.name ? `${checkpoint.name} (${checkpoint.code})` : 'Student Entry Checkpoint'}
+              onScan={(scannedCode) => {
+                if (!scannedCode || lookingUpRef.current) return;
+                setCameraOpen(false);
+                setScanBlockedHint('');
+                setMethod('barcode');
+                setQuery(scannedCode);
+                performLookup(scannedCode, 'barcode');
+              }}
+            />
+
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => switchMethod('barcode')}
+                className={`rounded-md px-3 py-1 font-semibold cursor-pointer transition ${
+                  method === 'barcode'
+                    ? 'bg-[#0f2942] text-white'
+                    : 'text-slate-700 hover:text-slate-900'
+                }`}
+              >
+                Barcode Scan
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMethod('manual_search')}
+                className={`rounded-md px-3 py-1 font-semibold cursor-pointer transition ${
+                  method === 'manual_search'
+                    ? 'bg-[#0f2942] text-white'
+                    : 'text-slate-700 hover:text-slate-900'
+                }`}
+              >
+                Manual ID Search
+              </button>
+            </div>
           </div>
         </div>
 
@@ -713,6 +774,52 @@ export default function EntryVerificationPanel({
                 </div>
               )}
 
+              {lookupResult.found && lookupResult.curfew?.is_late && (lookupResult.is_eligible || lookupResult.curfew_blocked) && (
+                <div
+                  className={`rounded-lg border p-3.5 text-xs space-y-2.5 ${
+                    lookupResult.curfew_blocked
+                      ? 'border-rose-300 bg-rose-50 text-rose-900'
+                      : 'border-amber-300 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold">
+                      {lookupResult.curfew.minutes_late} min past curfew ({lookupResult.curfew.start_time}) · Offense #{lookupResult.curfew.offense_number} in {lookupResult.curfew.repeat_window_days} days
+                    </p>
+                    {lookupResult.curfew.is_repeated_offender && (
+                      <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                        Repeatedly Late
+                      </span>
+                    )}
+                  </div>
+                  <p>
+                    Suggested action: <strong>{lookupResult.curfew.suggested_action}</strong>.{' '}
+                    {lookupResult.curfew_blocked
+                      ? 'Allow Entry is disabled. Record the blocked attempt to notify the Administrator.'
+                      : 'Admin will be notified automatically when entry is allowed.'}
+                  </p>
+                  <div className="space-y-1.5">
+                    <p className="font-semibold">Late reason (optional):</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {LATE_REASON_CHIPS.map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => setLateReason((prev) => (prev === chip ? '' : chip))}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition ${
+                            lateReason === chip
+                              ? 'bg-[#0f2942] border-[#0f2942] text-white'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-3 pt-1">
                 <input
                   type="text"
@@ -727,9 +834,15 @@ export default function EntryVerificationPanel({
                     type="button"
                     disabled={submittingDecision || !lookupResult.is_eligible}
                     onClick={() => handleDecision('allow')}
-                    className="rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed px-6 py-2.5 text-sm font-semibold text-white cursor-pointer"
+                    className={`rounded-lg disabled:opacity-40 disabled:cursor-not-allowed px-6 py-2.5 text-sm font-semibold text-white cursor-pointer ${
+                      lookupResult.curfew?.is_late && lookupResult.is_eligible
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-emerald-700 hover:bg-emerald-800'
+                    }`}
                   >
-                    Allow Entry
+                    {lookupResult.curfew?.is_late && lookupResult.is_eligible
+                      ? 'Allow Late Entry'
+                      : 'Allow Entry'}
                   </button>
 
                   <button
@@ -738,13 +851,16 @@ export default function EntryVerificationPanel({
                     onClick={() => handleDecision('reject')}
                     className="rounded-lg bg-rose-700 hover:bg-rose-800 disabled:opacity-60 px-6 py-2.5 text-sm font-semibold text-white cursor-pointer"
                   >
-                    Reject Entry
+                    {lookupResult.curfew_blocked ? 'Record Blocked Attempt' : 'Reject Entry'}
                   </button>
 
                   <button
                     type="button"
                     disabled={submittingDecision}
-                    onClick={resetToReadyState}
+                    onClick={() => {
+                      setLateReason('');
+                      resetToReadyState();
+                    }}
                     className="ml-auto text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
                     Cancel / Clear
@@ -753,7 +869,9 @@ export default function EntryVerificationPanel({
 
                 {!lookupResult.is_eligible && (
                   <p className="text-xs font-medium text-rose-700">
-                    Allow Entry is restricted by authorization rules for this record. Record Reject Entry to log the attempt.
+                    {lookupResult.curfew_blocked
+                      ? 'Allow Entry is blocked because the student exceeded the maximum late time limit. Click Record Blocked Attempt to log it and notify the Administrator.'
+                      : 'Allow Entry is restricted by authorization rules for this record. Record Reject Entry to log the attempt.'}
                   </p>
                 )}
               </div>
@@ -783,12 +901,22 @@ export default function EntryVerificationPanel({
                   </div>
                   <span
                     className={`shrink-0 rounded-full border px-2.5 py-0.5 font-semibold ${
-                      item.result === 'entry_allowed'
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                      item.is_curfew_blocked
+                        ? 'bg-rose-100 text-rose-800 border-rose-300'
+                        : item.is_late_entry
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : item.result === 'entry_allowed'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
                     }`}
                   >
-                    {item.result === 'entry_allowed' ? 'Allowed' : 'Rejected'}
+                    {item.is_curfew_blocked
+                      ? 'Blocked (Late)'
+                      : item.is_late_entry
+                        ? 'Allowed (Late)'
+                        : item.result === 'entry_allowed'
+                          ? 'Allowed'
+                          : 'Rejected'}
                   </span>
                 </div>
               ))}
