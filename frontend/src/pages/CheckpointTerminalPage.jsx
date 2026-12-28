@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import EntryVerificationPanel from '../components/EntryVerificationPanel';
 import { BrandSplashLoader } from '../components/LoadingUI';
+import { ScanVerifyIcon, SidebarToggleIcon, SwitchGateIcon } from '../components/NavIcons';
 import ThemeToggle from '../components/ThemeToggle';
 import {
   checkpointRequest,
@@ -20,10 +21,12 @@ const TYPE_LABELS = {
 
 export default function CheckpointTerminalPage() {
   const [checkpoints, setCheckpoints] = useState([]);
+  const [curfewInfo, setCurfewInfo] = useState(null);
   const [selectedCheckpoint, setSelectedCheckpoint] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [offlineNotice, setOfflineNotice] = useState('');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const refreshCheckpointOptions = useCallback(async (preserveSelection = true) => {
     setLoading(true);
@@ -33,6 +36,7 @@ export default function CheckpointTerminalPage() {
       const data = await checkpointRequest('/api/checkpoint/options');
       const list = data.checkpoints || [];
       setCheckpoints(list);
+      setCurfewInfo(data.curfew || null);
       setOfflineNotice('');
 
       if (preserveSelection) {
@@ -67,6 +71,7 @@ export default function CheckpointTerminalPage() {
         if (!active) return;
         const list = data.checkpoints || [];
         setCheckpoints(list);
+        setCurfewInfo(data.curfew || null);
         setOfflineNotice('');
 
         const savedId = getSelectedCheckpointId();
@@ -233,28 +238,44 @@ export default function CheckpointTerminalPage() {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#f4f6f9] text-slate-900">
-      <aside className="w-full md:w-64 md:sticky md:top-0 md:h-screen md:overflow-y-auto bg-[#0f2942] text-white flex flex-col justify-between shrink-0">
+      <aside
+        className={`w-full ${
+          sidebarCollapsed ? 'md:w-[72px]' : 'md:w-64'
+        } md:sticky md:top-0 md:h-screen md:overflow-y-auto md:overflow-x-hidden bg-[#0f2942] text-white flex flex-col justify-between shrink-0 transition-[width] duration-200 ease-out`}
+      >
         <div>
-          <div className="px-5 py-5 border-b border-white/10 flex items-center gap-3">
+          <div
+            className={`py-5 border-b border-white/10 flex items-center gap-3 ${
+              sidebarCollapsed ? 'px-4 md:px-0 md:justify-center' : 'px-5'
+            }`}
+          >
             <img
               src="/wollo-university-logo.png"
               alt="Wollo University"
               className="h-9 w-9 rounded-full object-cover bg-white p-0.5 shrink-0"
             />
-            <span className="text-lg font-bold tracking-tight">
+            <span className={`text-lg font-bold tracking-tight ${sidebarCollapsed ? 'md:hidden' : ''}`}>
               Wollo<span className="text-[#f5b700]">Gate</span>
             </span>
           </div>
 
           <nav className="p-3 space-y-1">
-            <div className="w-full text-left rounded-lg px-3 py-2 text-sm font-medium bg-[#1b3f63] text-white border border-[#2f5d8c]">
-              Student entry verification
+            <div
+              title="Student entry verification"
+              className={`w-full flex items-center rounded-lg py-2.5 text-sm font-medium bg-[#1b3f63] text-white border border-[#2f5d8c] ${
+                sidebarCollapsed ? 'md:justify-center md:px-2 px-3 gap-3 md:gap-0' : 'gap-3 px-3'
+              }`}
+            >
+              <ScanVerifyIcon />
+              <span className={sidebarCollapsed ? 'md:hidden whitespace-nowrap truncate' : 'whitespace-nowrap truncate'}>
+                Student entry verification
+              </span>
             </div>
           </nav>
         </div>
 
-        <div className="p-4 border-t border-white/10 space-y-2.5">
-          <div>
+        <div className={sidebarCollapsed ? 'p-4 md:p-3 border-t border-white/10 space-y-2.5' : 'p-4 border-t border-white/10 space-y-2.5'}>
+          <div className={sidebarCollapsed ? 'md:hidden' : ''}>
             <p className="text-xs text-slate-400">Selected Checkpoint</p>
             <p className="text-xs font-semibold text-[#f5b700]">
               {selectedCheckpoint.name} ({selectedCheckpoint.code})
@@ -262,17 +283,32 @@ export default function CheckpointTerminalPage() {
           </div>
           <button
             type="button"
+            title="Switch Checkpoint"
             onClick={handleSwitchCheckpoint}
-            className="w-full rounded-lg bg-[#173a5c] hover:bg-[#1e4a75] border border-white/15 px-3 py-2 text-xs font-semibold text-white transition cursor-pointer"
+            className={`w-full inline-flex items-center justify-center rounded-lg bg-[#173a5c] hover:bg-[#1e4a75] border border-white/15 py-2 text-xs font-semibold text-white transition cursor-pointer ${
+              sidebarCollapsed ? 'gap-2 md:gap-0 px-3 md:px-0' : 'gap-2 px-3'
+            }`}
           >
-            Switch Checkpoint
+            <SwitchGateIcon />
+            <span className={sidebarCollapsed ? 'md:hidden' : ''}>Switch Checkpoint</span>
           </button>
         </div>
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
         <header className="bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl font-bold text-slate-900">Student entry verification</h1>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="hidden md:inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300 text-slate-600 hover:text-slate-900 transition cursor-pointer shrink-0"
+            >
+              <SidebarToggleIcon collapsed={sidebarCollapsed} />
+            </button>
+            <h1 className="text-xl font-bold text-slate-900">Student entry verification</h1>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <ThemeToggle />
             {offlineNotice ? (
@@ -299,6 +335,7 @@ export default function CheckpointTerminalPage() {
 
           <EntryVerificationPanel
             checkpoint={selectedCheckpoint}
+            initialCurfew={curfewInfo}
             onCheckpointInvalid={handleCheckpointInvalid}
             onOfflineError={(msg) => setOfflineNotice(msg)}
           />
