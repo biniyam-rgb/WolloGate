@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Checkpoint;
 use App\Services\AuditLogger;
+use App\Services\CurfewPolicyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -20,7 +21,7 @@ class CheckpointController extends Controller
         'other',
     ];
 
-    public function activeOptions(): JsonResponse
+    public function activeOptions(CurfewPolicyService $curfewPolicy): JsonResponse
     {
         $checkpoints = Checkpoint::query()
             ->where('is_active', true)
@@ -36,6 +37,7 @@ class CheckpointController extends Controller
 
         return response()->json([
             'checkpoints' => $checkpoints,
+            'curfew' => $curfewPolicy->evaluate(now(), null),
         ]);
     }
 
