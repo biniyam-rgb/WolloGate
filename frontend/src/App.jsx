@@ -8,6 +8,7 @@ import CheckpointTerminalPage from './pages/CheckpointTerminalPage';
 import ComputersPage from './pages/ComputersPage';
 import DashboardPage from './pages/DashboardPage';
 import LoginPage from './pages/LoginPage';
+import PhoneScannerPage from './pages/PhoneScannerPage';
 import ReportsPage from './pages/ReportsPage';
 import SettingsPage from './pages/SettingsPage';
 import StaffManagementPage from './pages/StaffManagementPage';
@@ -21,6 +22,7 @@ function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/checkpoint" element={<CheckpointTerminalPage />} />
+          <Route path="/phone-scanner" element={<PhoneScannerPage />} />
 
           <Route
             path="/dashboard"
