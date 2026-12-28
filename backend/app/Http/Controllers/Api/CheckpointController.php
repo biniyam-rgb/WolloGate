@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Checkpoint;
 use App\Services\AuditLogger;
 use App\Services\CurfewPolicyService;
+use App\Support\ValidationRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -43,10 +44,15 @@ class CheckpointController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:120'],
+            'is_active' => ['nullable', 'in:0,1,true,false'],
+        ]);
+
         $query = Checkpoint::query()
             ->orderBy('name');
 
-        if ($search = trim((string) $request->query('search', ''))) {
+        if ($search = trim((string) ($validated['search'] ?? ''))) {
             $query->where(function ($q) use ($search): void {
                 $q->where('code', 'like', "%{$search}%")
                     ->orWhere('name', 'like', "%{$search}%")
@@ -54,8 +60,8 @@ class CheckpointController extends Controller
             });
         }
 
-        if ($request->filled('is_active')) {
-            $query->where('is_active', filter_var($request->query('is_active'), FILTER_VALIDATE_BOOLEAN));
+        if (array_key_exists('is_active', $validated) && $validated['is_active'] !== null && $validated['is_active'] !== '') {
+            $query->where('is_active', filter_var($validated['is_active'], FILTER_VALIDATE_BOOLEAN));
         }
 
         $checkpoints = $query->get()->map(fn (Checkpoint $cp) => $this->formatCheckpoint($cp));
@@ -219,12 +225,12 @@ class CheckpointController extends Controller
         }
 
         return Validator::make($input, [
-            'code' => [$codePresence, 'required', 'string', 'max:64', 'alpha_dash', $uniqueRule],
-            'name' => [$namePresence, 'required', 'string', 'max:255'],
+            'code' => [$codePresence, 'required', 'string', 'min:2', 'max:64', 'alpha_dash', $uniqueRule],
+            'name' => [$namePresence, 'required', 'string', 'min:2', 'max:255'],
             'location' => ['nullable', 'string', 'max:255'],
             'type' => ['sometimes', 'required', 'string', Rule::in(self::ALLOWED_TYPES)],
             'notes' => ['nullable', 'string', 'max:1000'],
-        ])->validate();
+        ], ValidationRules::messages())->validate();
     }
 
     private function formatCheckpoint(Checkpoint $checkpoint): array

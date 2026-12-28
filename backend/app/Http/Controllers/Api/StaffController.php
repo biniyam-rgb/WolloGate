@@ -7,6 +7,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\StaffSessionService;
+use App\Support\ValidationRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -19,11 +20,17 @@ class StaffController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:120'],
+            'role' => ['nullable', 'string', 'exists:roles,slug'],
+            'is_active' => ['nullable', 'in:0,1,true,false'],
+        ]);
+
         $query = User::query()
             ->with('role')
             ->orderBy('name');
 
-        if ($search = trim((string) $request->query('search', ''))) {
+        if ($search = trim((string) ($validated['search'] ?? ''))) {
             $query->where(function ($q) use ($search): void {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('username', 'like', "%{$search}%")
@@ -32,12 +39,12 @@ class StaffController extends Controller
             });
         }
 
-        if ($roleSlug = $request->query('role')) {
+        if ($roleSlug = ($validated['role'] ?? null)) {
             $query->whereHas('role', fn ($q) => $q->where('slug', $roleSlug));
         }
 
-        if ($request->filled('is_active')) {
-            $query->where('is_active', filter_var($request->query('is_active'), FILTER_VALIDATE_BOOLEAN));
+        if (array_key_exists('is_active', $validated) && $validated['is_active'] !== null && $validated['is_active'] !== '') {
+            $query->where('is_active', filter_var($validated['is_active'], FILTER_VALIDATE_BOOLEAN));
         }
 
         $users = $query->get()->map(fn (User $user) => $this->formatStaff($user));
@@ -79,14 +86,14 @@ class StaffController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'username' => ['required', 'string', 'max:100', 'alpha_dash', 'unique:users,username'],
+            'name' => ['required', 'string', 'min:2', 'max:255'],
+            'username' => ['required', 'string', 'min:2', 'max:100', 'alpha_dash', 'unique:users,username'],
             'employee_code' => ['nullable', 'string', 'max:100', 'unique:users,employee_code'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'phone' => ['nullable', 'string', 'max:50'],
+            'phone' => ValidationRules::phone(),
             'role_id' => ['required', 'integer', 'exists:roles,id'],
             'password' => ['required', 'confirmed', Password::min(8)],
-        ]);
+        ], ValidationRules::messages());
 
         $role = Role::findOrFail($validated['role_id']);
         if (! in_array($role->slug, User::INTERACTIVE_ROLE_SLUGS, true)) {
@@ -142,13 +149,13 @@ class StaffController extends Controller
     public function update(Request $request, User $user): JsonResponse
     {
         $validated = $request->validate([
-            'name' => ['sometimes', 'required', 'string', 'max:255'],
-            'username' => ['sometimes', 'required', 'string', 'max:100', 'alpha_dash', Rule::unique('users', 'username')->ignore($user->id)],
+            'name' => ['sometimes', 'required', 'string', 'min:2', 'max:255'],
+            'username' => ['sometimes', 'required', 'string', 'min:2', 'max:100', 'alpha_dash', Rule::unique('users', 'username')->ignore($user->id)],
             'employee_code' => ['nullable', 'string', 'max:100', Rule::unique('users', 'employee_code')->ignore($user->id)],
             'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
-            'phone' => ['nullable', 'string', 'max:50'],
+            'phone' => ValidationRules::phone(),
             'role_id' => ['sometimes', 'required', 'integer', 'exists:roles,id'],
-        ]);
+        ], ValidationRules::messages());
 
         $actor = $request->user();
         $oldSnapshot = [
