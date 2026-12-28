@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ButtonSpinner, TableSkeletonRows } from '../components/LoadingUI';
 import ComputerBarcodeModal from '../components/ComputerBarcodeModal';
 import PaginationBar from '../components/PaginationBar';
@@ -44,6 +44,8 @@ export default function ComputersPage() {
   const canManage = hasPermission('computers.manage');
   const canVerify = hasPermission('computers.exit_return');
   const lookingUpRef = useRef(false);
+  const ownerPickerRef = useRef(null);
+  const skipNextAutoSearchRef = useRef(false);
 
   const [activeTab, setActiveTab] = useState(canVerify ? 'verify' : 'registry');
   const [feedback, setFeedback] = useState({ type: '', text: '' });
@@ -83,6 +85,12 @@ export default function ComputersPage() {
   });
   const [ownerSearch, setOwnerSearch] = useState('');
   const [ownerOptions, setOwnerOptions] = useState([]);
+  const [selectedStudent, setSelectedStudent] = useState(null);
+  const [searchingOwners, setSearchingOwners] = useState(false);
+  const [ownerLookupError, setOwnerLookupError] = useState('');
+  const [ownerLookupSearched, setOwnerLookupSearched] = useState(false);
+  const [showOwnerSuggestions, setShowOwnerSuggestions] = useState(false);
+  const [highlightedSuggestionIdx, setHighlightedSuggestionIdx] = useState(-1);
   const [submittingRegister, setSubmittingRegister] = useState(false);
 
   const [editComputer, setEditComputer] = useState(null);
@@ -137,14 +145,88 @@ export default function ComputersPage() {
     setRecentMovements(data.movements || []);
   }, [canVerify]);
 
-  const fetchOwnerOptions = useCallback(async (queryText) => {
-    const params = new URLSearchParams({ per_page: '20' });
-    if (queryText.trim()) {
-      params.set('search', queryText.trim());
-    }
-    const data = await apiRequest(`/api/students?${params.toString()}`);
-    setOwnerOptions(data.students || []);
+  const applySelectedStudent = useCallback((student) => {
+    setSelectedStudent(student || null);
+    setRegForm((prev) => ({
+      ...prev,
+      student_id: student ? String(student.id) : '',
+      owner_email: student?.email || '',
+      owner_phone: student?.phone || '',
+    }));
   }, []);
+
+  const handlePickOwnerSuggestion = useCallback(
+    (student) => {
+      if (!student) return;
+      skipNextAutoSearchRef.current = true;
+      setOwnerSearch(student.student_number || student.full_name || '');
+      applySelectedStudent(student);
+      setOwnerLookupError('');
+      setOwnerLookupSearched(false);
+      setShowOwnerSuggestions(false);
+      setHighlightedSuggestionIdx(-1);
+    },
+    [applySelectedStudent],
+  );
+
+  const ownerSuggestions = useMemo(() => {
+    const q = ownerSearch.trim().toLowerCase();
+    if (!q) return ownerOptions.slice(0, 8);
+
+    const score = (item) => {
+      const id = (item.student_number || '').toLowerCase();
+      const name = (item.full_name || '').toLowerCase();
+      if (id === q) return 0;
+      if (id.startsWith(q)) return 1;
+      if (id.includes(q)) return 2;
+      if (name.startsWith(q)) return 3;
+      return 4;
+    };
+
+    return [...ownerOptions]
+      .sort((a, b) => {
+        const diff = score(a) - score(b);
+        if (diff !== 0) return diff;
+        return (a.student_number || '').localeCompare(b.student_number || '');
+      })
+      .slice(0, 8);
+  }, [ownerOptions, ownerSearch]);
+
+  const fetchOwnerOptions = useCallback(
+    async (queryText, { autoSelect = false } = {}) => {
+      const trimmed = queryText.trim();
+      setSearchingOwners(true);
+      setOwnerLookupError('');
+
+      try {
+        const params = new URLSearchParams({ per_page: '20' });
+        if (trimmed) {
+          params.set('search', trimmed);
+        }
+        const data = await apiRequest(`/api/students?${params.toString()}`);
+        const list = data.students || [];
+        setOwnerOptions(list);
+        setOwnerLookupSearched(Boolean(trimmed));
+
+        if (autoSelect && trimmed) {
+          const exactMatch = list.find(
+            (item) => (item.student_number || '').trim().toLowerCase() === trimmed.toLowerCase(),
+          );
+          const autoTarget = exactMatch || (list.length === 1 ? list[0] : null);
+          if (autoTarget) {
+            applySelectedStudent(autoTarget);
+          }
+        }
+        return list;
+      } catch (err) {
+        setOwnerLookupError(extractError(err));
+        return [];
+      } finally {
+        setSearchingOwners(false);
+      }
+    },
+    [applySelectedStudent],
+  );
 
   useEffect(() => {
     let active = true;
@@ -201,24 +283,40 @@ export default function ComputersPage() {
   }, [canManage, canVerify]);
 
   useEffect(() => {
-    if (!showRegisterForm || !canManage) return;
-    let active = true;
+    if (!showRegisterForm || !canManage) return undefined;
+    if (skipNextAutoSearchRef.current) {
+      skipNextAutoSearchRef.current = false;
+      return undefined;
+    }
 
-    async function loadOwners() {
-      try {
-        const data = await apiRequest('/api/students?per_page=20');
-        if (!active) return;
-        setOwnerOptions(data.students || []);
-      } catch {
-        // Keep silent if owner list fails; user can retry search.
+    let active = true;
+    const trimmed = ownerSearch.trim();
+    const delay = trimmed ? 200 : 0;
+
+    const timerId = window.setTimeout(async () => {
+      if (!active) return;
+      await fetchOwnerOptions(trimmed, { autoSelect: Boolean(trimmed) });
+    }, delay);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timerId);
+    };
+  }, [showRegisterForm, canManage, ownerSearch, fetchOwnerOptions]);
+
+  useEffect(() => {
+    if (!showOwnerSuggestions) return undefined;
+
+    function handleClickOutside(event) {
+      if (ownerPickerRef.current && !ownerPickerRef.current.contains(event.target)) {
+        setShowOwnerSuggestions(false);
+        setHighlightedSuggestionIdx(-1);
       }
     }
 
-    loadOwners();
-    return () => {
-      active = false;
-    };
-  }, [showRegisterForm, canManage]);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showOwnerSuggestions]);
 
   const performSerialLookup = useCallback(async (rawSerial) => {
     const trimmed = rawSerial.trim();
@@ -332,6 +430,12 @@ export default function ComputersPage() {
         computer_type: 'laptop',
         notes: '',
       });
+      setOwnerSearch('');
+      setSelectedStudent(null);
+      setOwnerLookupError('');
+      setOwnerLookupSearched(false);
+      setShowOwnerSuggestions(false);
+      setHighlightedSuggestionIdx(-1);
       setShowRegisterForm(false);
       if (data.computer) {
         setLabelComputer(data.computer);
@@ -772,48 +876,200 @@ export default function ComputersPage() {
               </p>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Search Student
+                <div ref={ownerPickerRef} className="sm:col-span-2 space-y-2 relative">
+                  <label htmlFor="reg-student-search" className="block text-xs font-semibold text-slate-600">
+                    Search Student (auto-suggests &amp; fills as you type)
                   </label>
                   <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={ownerSearch}
-                      onChange={(e) => setOwnerSearch(e.target.value)}
-                      placeholder="Search by student name or university ID..."
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
+                    <div className="relative flex-1">
+                      <input
+                        id="reg-student-search"
+                        type="text"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={showOwnerSuggestions && ownerSuggestions.length > 0}
+                        aria-controls="reg-student-suggestions"
+                        autoComplete="off"
+                        maxLength={120}
+                        value={ownerSearch}
+                        onFocus={() => setShowOwnerSuggestions(true)}
+                        onChange={(e) => {
+                          setOwnerSearch(e.target.value);
+                          setShowOwnerSuggestions(true);
+                          setHighlightedSuggestionIdx(-1);
+                        }}
+                        onKeyDown={async (e) => {
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            setShowOwnerSuggestions(true);
+                            if (ownerSuggestions.length > 0) {
+                              setHighlightedSuggestionIdx((prev) =>
+                                Math.min(prev + 1, ownerSuggestions.length - 1),
+                              );
+                            }
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            if (ownerSuggestions.length > 0) {
+                              setHighlightedSuggestionIdx((prev) => Math.max(prev - 1, 0));
+                            }
+                          } else if (e.key === 'Escape') {
+                            setShowOwnerSuggestions(false);
+                            setHighlightedSuggestionIdx(-1);
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            if (
+                              showOwnerSuggestions &&
+                              highlightedSuggestionIdx >= 0 &&
+                              ownerSuggestions[highlightedSuggestionIdx]
+                            ) {
+                              handlePickOwnerSuggestion(ownerSuggestions[highlightedSuggestionIdx]);
+                              return;
+                            }
+                            const list = await fetchOwnerOptions(ownerSearch, { autoSelect: true });
+                            const trimmed = ownerSearch.trim().toLowerCase();
+                            const exact = list.find(
+                              (item) => (item.student_number || '').trim().toLowerCase() === trimmed,
+                            );
+                            if (exact) {
+                              handlePickOwnerSuggestion(exact);
+                            } else if (list.length === 1) {
+                              handlePickOwnerSuggestion(list[0]);
+                            } else {
+                              setShowOwnerSuggestions(true);
+                            }
+                          }
+                        }}
+                        placeholder="Type student ID (e.g. WU/1003/16) or full name..."
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15"
+                      />
+
+                      {showOwnerSuggestions &&
+                        ownerSearch.trim().length > 0 &&
+                        !searchingOwners &&
+                        ownerSuggestions.length > 0 && (
+                          <ul
+                            id="reg-student-suggestions"
+                            role="listbox"
+                            aria-label="Matching student IDs"
+                            className="absolute left-0 right-0 top-full mt-1 z-30 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg divide-y divide-slate-100"
+                          >
+                            {ownerSuggestions.map((item, idx) => {
+                              const isHighlighted = idx === highlightedSuggestionIdx;
+                              const isSelected = selectedStudent?.id === item.id;
+                              return (
+                                <li
+                                  key={item.id}
+                                  role="option"
+                                  aria-selected={isHighlighted || isSelected}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onMouseEnter={() => setHighlightedSuggestionIdx(idx)}
+                                  onClick={() => handlePickOwnerSuggestion(item)}
+                                  className={`px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer text-xs transition ${
+                                    isHighlighted
+                                      ? 'bg-slate-100'
+                                      : isSelected
+                                        ? 'bg-emerald-50/70'
+                                        : 'hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <p className="flex flex-wrap items-center gap-2">
+                                      <span className="font-mono font-bold text-[#0f2942]">
+                                        {item.student_number}
+                                      </span>
+                                      <span className="font-medium text-slate-900 truncate">
+                                        {item.full_name}
+                                      </span>
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 truncate">
+                                      {[item.department, item.email || 'No email on file']
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </p>
+                                  </div>
+                                  <span className="shrink-0 text-[11px] font-semibold text-slate-400">
+                                    {isSelected ? 'Selected' : 'Use'}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() => fetchOwnerOptions(ownerSearch)}
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                      disabled={searchingOwners}
+                      onClick={() => {
+                        setShowOwnerSuggestions(true);
+                        fetchOwnerOptions(ownerSearch, { autoSelect: true });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
                     >
-                      Find
+                      {searchingOwners && <ButtonSpinner className="h-3 w-3 text-[#0f2942]" />}
+                      {searchingOwners ? 'Finding…' : 'Find'}
                     </button>
+                    {ownerSearch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOwnerSearch('');
+                          setOwnerLookupError('');
+                          setOwnerLookupSearched(false);
+                          setShowOwnerSuggestions(false);
+                          setHighlightedSuggestionIdx(-1);
+                        }}
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50 hover:text-slate-800 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
+
+                  {ownerLookupError && (
+                    <p className="text-xs text-rose-700">{ownerLookupError}</p>
+                  )}
+
+                  {!searchingOwners && !ownerLookupError && ownerLookupSearched && ownerOptions.length === 0 && (
+                    <p className="text-xs text-amber-800">
+                      No student found matching &ldquo;{ownerSearch.trim()}&rdquo;. Check the university ID or name.
+                    </p>
+                  )}
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Select Student Owner
+                  <label htmlFor="reg-student-select" className="block text-xs font-semibold text-slate-600 mb-1">
+                    Select Student Owner *
                   </label>
                   <select
+                    id="reg-student-select"
                     required
                     value={regForm.student_id}
                     onChange={(e) => {
                       const nextId = e.target.value;
-                      const match = ownerOptions.find((item) => String(item.id) === nextId);
-                      setRegForm({
-                        ...regForm,
-                        student_id: nextId,
-                        owner_email: match?.email || '',
-                        owner_phone: match?.phone || '',
-                      });
+                      const match =
+                        ownerOptions.find((item) => String(item.id) === nextId) ||
+                        (selectedStudent && String(selectedStudent.id) === nextId
+                          ? selectedStudent
+                          : null);
+                      applySelectedStudent(match);
                     }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
-                    <option value="">Choose a student...</option>
+                    <option value="">
+                      {searchingOwners
+                        ? 'Searching students…'
+                        : ownerOptions.length === 0
+                          ? 'No matching students'
+                          : 'Choose a student...'}
+                    </option>
+                    {selectedStudent &&
+                      !ownerOptions.some((item) => item.id === selectedStudent.id) && (
+                        <option value={selectedStudent.id}>
+                          {selectedStudent.full_name} ({selectedStudent.student_number}) —{' '}
+                          {selectedStudent.email || 'No email on file'}
+                        </option>
+                      )}
                     {ownerOptions.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.full_name} ({item.student_number}) — {item.email || 'No email on file'}
@@ -821,6 +1077,52 @@ export default function ComputersPage() {
                     ))}
                   </select>
                 </div>
+
+                {selectedStudent && (
+                  <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+                    <ProtectedPhoto
+                      key={selectedStudent.id}
+                      path={selectedStudent.photo_url}
+                      alt={selectedStudent.full_name}
+                      className="h-20 w-16 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+                    />
+                    <div className="flex-1 min-w-0 space-y-1 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-slate-900">
+                          {selectedStudent.full_name}
+                        </p>
+                        <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 font-mono font-semibold text-slate-700">
+                          {selectedStudent.student_number}
+                        </span>
+                        {selectedStudent.status_definition?.name && (
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                              selectedStudent.status_definition.allows_campus_entry
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : 'bg-rose-100 text-rose-800 border-rose-300'
+                            }`}
+                          >
+                            {selectedStudent.status_definition.name}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-slate-600">
+                        {[
+                          selectedStudent.department,
+                          selectedStudent.faculty_college,
+                          selectedStudent.program,
+                          selectedStudent.year_batch,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Department / program not listed'}
+                      </p>
+                      <p className="text-slate-500">
+                        Email: <strong className="text-slate-700">{selectedStudent.email || 'None on file'}</strong> · Phone:{' '}
+                        <strong className="text-slate-700">{selectedStudent.phone || 'None on file'}</strong>
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label htmlFor="reg-owner-email" className="block text-xs font-semibold text-slate-600 mb-1">
@@ -830,6 +1132,7 @@ export default function ComputersPage() {
                     id="reg-owner-email"
                     type="email"
                     required
+                    maxLength={255}
                     placeholder="student@wollo.edu.et"
                     value={regForm.owner_email}
                     onChange={(e) => setRegForm({ ...regForm, owner_email: e.target.value })}
@@ -844,6 +1147,9 @@ export default function ComputersPage() {
                   <input
                     id="reg-owner-phone"
                     type="tel"
+                    maxLength={25}
+                    pattern="\+?[0-9][0-9\s\-\(\)]{6,19}"
+                    title="Enter a valid phone number (7–20 digits, e.g. +251911223344 or 0911223344)."
                     placeholder="e.g. +251911223344"
                     value={regForm.owner_phone}
                     onChange={(e) => setRegForm({ ...regForm, owner_phone: e.target.value })}
@@ -854,6 +1160,10 @@ export default function ComputersPage() {
                 <input
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={120}
+                  pattern="[A-Za-z0-9][A-Za-z0-9\-_\/\. ]{1,119}"
+                  title="Serial number may only contain letters, numbers, spaces, dashes, underscores, slashes, and dots."
                   placeholder="Serial Number (e.g. SN-LENOVO-001)"
                   value={regForm.serial_number}
                   onChange={(e) => setRegForm({ ...regForm, serial_number: e.target.value })}
@@ -875,6 +1185,8 @@ export default function ComputersPage() {
                 <input
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={120}
                   placeholder="Brand (e.g. Lenovo)"
                   value={regForm.brand}
                   onChange={(e) => setRegForm({ ...regForm, brand: e.target.value })}
@@ -884,6 +1196,8 @@ export default function ComputersPage() {
                 <input
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={120}
                   placeholder="Model (e.g. ThinkPad E14)"
                   value={regForm.model}
                   onChange={(e) => setRegForm({ ...regForm, model: e.target.value })}
@@ -892,6 +1206,7 @@ export default function ComputersPage() {
 
                 <input
                   type="text"
+                  maxLength={1000}
                   placeholder="Notes (optional)"
                   value={regForm.notes}
                   onChange={(e) => setRegForm({ ...regForm, notes: e.target.value })}
@@ -902,7 +1217,15 @@ export default function ComputersPage() {
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowRegisterForm(false)}
+                  onClick={() => {
+                    setShowRegisterForm(false);
+                    setOwnerSearch('');
+                    setSelectedStudent(null);
+                    setOwnerLookupError('');
+                    setOwnerLookupSearched(false);
+                    setShowOwnerSuggestions(false);
+                    setHighlightedSuggestionIdx(-1);
+                  }}
                   className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer"
                 >
                   Cancel
@@ -1127,6 +1450,9 @@ export default function ComputersPage() {
                   id="edit-brand"
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={120}
+                  placeholder="e.g. Dell, HP, Lenovo"
                   value={editForm.brand}
                   onChange={(e) => setEditForm({ ...editForm, brand: e.target.value })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1141,6 +1467,9 @@ export default function ComputersPage() {
                   id="edit-model"
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={120}
+                  placeholder="e.g. Latitude 5420"
                   value={editForm.model}
                   onChange={(e) => setEditForm({ ...editForm, model: e.target.value })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1173,6 +1502,8 @@ export default function ComputersPage() {
                   id="edit-owner-email"
                   type="email"
                   required
+                  maxLength={255}
+                  placeholder="e.g. owner@wollo.edu.et"
                   value={editForm.owner_email}
                   onChange={(e) => setEditForm({ ...editForm, owner_email: e.target.value })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1186,6 +1517,9 @@ export default function ComputersPage() {
                 <input
                   id="edit-owner-phone"
                   type="tel"
+                  maxLength={25}
+                  pattern="\+?[0-9][0-9\s\-\(\)]{6,19}"
+                  title="Enter a valid phone number (7–20 digits, e.g. +251911223344 or 0911223344)."
                   placeholder="e.g. +251911223344"
                   value={editForm.owner_phone}
                   onChange={(e) => setEditForm({ ...editForm, owner_phone: e.target.value })}
@@ -1200,6 +1534,8 @@ export default function ComputersPage() {
                 <input
                   id="edit-notes"
                   type="text"
+                  maxLength={1000}
+                  placeholder="Optional notes about this computer"
                   value={editForm.notes}
                   onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
