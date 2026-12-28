@@ -48,6 +48,48 @@ class SystemSettingSeeder extends Seeder
                 'group' => 'notifications',
                 'description' => 'Controls whether informational exit emails are queued after recorded computer exits.',
             ],
+            [
+                'key' => 'curfew_enabled',
+                'value' => '1',
+                'value_type' => 'boolean',
+                'group' => 'curfew',
+                'description' => 'Enforce campus entry curfew hours with late-entry alerts and hard blocking past the maximum late limit.',
+            ],
+            [
+                'key' => 'curfew_start_time',
+                'value' => '21:00',
+                'value_type' => 'string',
+                'group' => 'curfew',
+                'description' => 'Allowed entry cutoff time in 24-hour format (e.g. 21:00 = 3:00 evening Ethiopian LT / 9:00 PM).',
+            ],
+            [
+                'key' => 'curfew_end_time',
+                'value' => '06:00',
+                'value_type' => 'string',
+                'group' => 'curfew',
+                'description' => 'Morning time when normal on-time entry resumes (e.g. 06:00 = 12:00 morning Ethiopian LT / 6:00 AM).',
+            ],
+            [
+                'key' => 'curfew_max_late_minutes',
+                'value' => '120',
+                'value_type' => 'integer',
+                'group' => 'curfew',
+                'description' => 'Maximum minutes past curfew where Security Officers may allow entry (e.g. 120 = 2 hours). Arrivals at or past this limit are hard-blocked.',
+            ],
+            [
+                'key' => 'curfew_repeat_window_days',
+                'value' => '30',
+                'value_type' => 'integer',
+                'group' => 'curfew',
+                'description' => 'Number of days counted when tracking repeat late entries for each student.',
+            ],
+            [
+                'key' => 'curfew_repeat_alert_threshold',
+                'value' => '2',
+                'value_type' => 'integer',
+                'group' => 'curfew',
+                'description' => 'Number of late entries in the tracking window before alerting Admin as a repeat offender.',
+            ],
         ];
 
         foreach ($settings as $setting) {

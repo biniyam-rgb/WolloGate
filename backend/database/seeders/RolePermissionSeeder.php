@@ -82,10 +82,10 @@ class RolePermissionSeeder extends Seeder
             [
                 'slug' => 'it_officer',
                 'name' => 'IT Officer',
-                'description' => 'Manages personal computer registrations, computer exit/return verification, temporary owner records, and reconciliation.',
+                'description' => 'Views student records (read-only) and manages student computer registrations, exit/return verification, and computer reports.',
                 'permissions' => [
                     'dashboard.operational',
-                    'students.manage',
+                    'students.view',
                     'computers.manage',
                     'computers.exit_return',
                     'reports.view_registration',
