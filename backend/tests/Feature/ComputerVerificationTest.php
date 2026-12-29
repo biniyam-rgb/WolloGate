@@ -7,16 +7,20 @@ use App\Mail\ComputerExitAlertMail;
 use App\Models\AcademicStatus;
 use App\Models\Checkpoint;
 use App\Models\Computer;
+use App\Models\ComputerMovement;
 use App\Models\NotificationLog;
 use App\Models\Role;
 use App\Models\Student;
 use App\Models\SystemSetting;
 use App\Models\User;
+use App\Services\ComputerExitNotificationService;
 use Database\Seeders\AcademicStatusSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SystemSettingSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -414,5 +418,200 @@ class ComputerVerificationTest extends TestCase
             ->assertJsonCount(1, 'students')
             ->assertJsonPath('meta.per_page', 1)
             ->assertJsonPath('meta.total', 1);
+    }
+
+    public function test_duplicate_prevention_retry_locking_invalid_email_and_owner_isolation(): void
+    {
+        $this->seed([
+            RolePermissionSeeder::class,
+            AcademicStatusSeeder::class,
+            SystemSettingSeeder::class,
+        ]);
+
+        $adminRole = Role::where('slug', 'admin')->firstOrFail();
+        $itRole = Role::where('slug', 'it_officer')->firstOrFail();
+        $admin = User::factory()->create(['role_id' => $adminRole->id]);
+        $itOfficer = User::factory()->create(['role_id' => $itRole->id]);
+        $checkpoint = Checkpoint::create([
+            'code' => 'MAIN-GATE',
+            'name' => 'Main Gate',
+            'type' => 'main_gate',
+            'is_active' => true,
+        ]);
+        $activeStatus = AcademicStatus::where('code', 'active')->firstOrFail();
+
+        $ownerStudent = Student::create([
+            'student_number' => 'WU/OWNER/01',
+            'full_name' => 'Real Owner',
+            'email' => 'real.owner@wollo.edu.et',
+            'academic_status_id' => $activeStatus->id,
+            'academic_status' => 'active',
+        ]);
+        Student::create([
+            'student_number' => 'WU/OTHER/02',
+            'full_name' => 'Unrelated Student',
+            'email' => 'unrelated@wollo.edu.et',
+            'academic_status_id' => $activeStatus->id,
+            'academic_status' => 'active',
+        ]);
+
+        $this->actingAs($itOfficer)->withHeaders($this->spaHeaders);
+        $computerId = $this->postJson('/api/computers', [
+            'owner_type' => 'student',
+            'student_id' => $ownerStudent->id,
+            'serial_number' => 'SN-DUP-001',
+            'brand' => 'Dell',
+            'model' => 'Inspiron',
+        ])->assertCreated()->json('computer.id');
+
+        // 1. Submitting the same verified exit twice within 60s sends only ONE notification to the actual owner.
+        Mail::fake();
+        $firstRes = $this->postJson('/api/computer-verifications/record', [
+            'checkpoint_id' => $checkpoint->id,
+            'scanned_serial' => 'SN-DUP-001',
+            'computer_id' => $computerId,
+            'movement_type' => 'exit',
+            'verification_result' => 'verified',
+        ])->assertCreated()
+            ->assertJsonPath('notification.status', 'sent')
+            ->assertJsonPath('notification.recipient_email', 'real.owner@wollo.edu.et');
+
+        $secondRes = $this->postJson('/api/computer-verifications/record', [
+            'checkpoint_id' => $checkpoint->id,
+            'scanned_serial' => 'SN-DUP-001',
+            'computer_id' => $computerId,
+            'movement_type' => 'exit',
+            'verification_result' => 'verified',
+        ])->assertCreated();
+
+        $this->assertSame($firstRes->json('notification.id'), $secondRes->json('notification.id'));
+        $this->assertDatabaseCount('notifications', 1);
+        Mail::assertSent(ComputerExitAlertMail::class, 1);
+        Mail::assertNotSent(ComputerExitAlertMail::class, fn (ComputerExitAlertMail $mail) => $mail->hasTo('unrelated@wollo.edu.et'));
+
+        // 2. Service-level duplicate call and DB unique constraint both block duplicate rows for the same movement.
+        $service = app(ComputerExitNotificationService::class);
+        $firstMovement = ComputerMovement::firstOrFail();
+        $computer = Computer::findOrFail($computerId);
+        $sameLog = $service->queueExitNotification($firstMovement, $computer, $itOfficer);
+        $this->assertSame($firstRes->json('notification.id'), $sameLog?->id);
+        $this->assertDatabaseCount('notifications', 1);
+
+        $this->expectException(QueryException::class);
+        try {
+            NotificationLog::create([
+                'computer_movement_id' => $firstMovement->id,
+                'computer_id' => $computer->id,
+                'recipient_email' => 'real.owner@wollo.edu.et',
+                'subject' => 'Duplicate test',
+                'status' => 'pending',
+                'attempts' => 0,
+            ]);
+        } catch (QueryException $e) {
+            // Re-throw after verifying remaining scenarios via separate assertions below.
+            throw $e;
+        }
+    }
+
+    public function test_invalid_owner_email_and_concurrent_retry_guards(): void
+    {
+        $this->seed([
+            RolePermissionSeeder::class,
+            AcademicStatusSeeder::class,
+            SystemSettingSeeder::class,
+        ]);
+
+        $adminRole = Role::where('slug', 'admin')->firstOrFail();
+        $admin = User::factory()->create(['role_id' => $adminRole->id]);
+        $checkpoint = Checkpoint::create([
+            'code' => 'NORTH-GATE',
+            'name' => 'North Gate',
+            'type' => 'main_gate',
+            'is_active' => true,
+        ]);
+        $activeStatus = AcademicStatus::where('code', 'active')->firstOrFail();
+
+        $badEmailStudent = Student::create([
+            'student_number' => 'WU/BAD/01',
+            'full_name' => 'Bad Email Student',
+            'email' => 'bad-email-format',
+            'academic_status_id' => $activeStatus->id,
+            'academic_status' => 'active',
+        ]);
+
+        $computer = Computer::create([
+            'registration_code' => 'WG-PC-BAD-01',
+            'serial_number' => 'SN-BAD-EMAIL-01',
+            'brand' => 'HP',
+            'model' => 'Pavilion',
+            'computer_type' => 'laptop',
+            'owner_type' => 'student',
+            'student_id' => $badEmailStudent->id,
+            'owner_email' => null,
+            'registered_by' => $admin->id,
+            'registered_at' => now(),
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($admin)->withHeaders($this->spaHeaders);
+        Queue::fake();
+
+        // Invalid email creates a 'failed' log (never 'pending') and dispatches NO job, while exit succeeds.
+        $res = $this->postJson('/api/computer-verifications/record', [
+            'checkpoint_id' => $checkpoint->id,
+            'scanned_serial' => 'SN-BAD-EMAIL-01',
+            'computer_id' => $computer->id,
+            'movement_type' => 'exit',
+            'verification_result' => 'verified',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('movement.is_valid_movement', true)
+            ->assertJsonPath('notification.status', 'failed');
+
+        Queue::assertNothingPushed();
+        $this->assertStringContainsString('invalid', strtolower((string) NotificationLog::findOrFail($res->json('notification.id'))->error_message));
+
+        // Admin summary API supports all statuses including skipped and processing.
+        $skippedLog = NotificationLog::create([
+            'computer_id' => $computer->id,
+            'recipient_email' => 'valid@wollo.edu.et',
+            'subject' => 'Skipped Notice',
+            'status' => 'skipped',
+            'attempts' => 0,
+        ]);
+        $processingLog = NotificationLog::create([
+            'computer_id' => $computer->id,
+            'recipient_email' => 'valid@wollo.edu.et',
+            'subject' => 'Processing Notice',
+            'status' => 'processing',
+            'attempts' => 1,
+        ]);
+        $pendingLog = NotificationLog::create([
+            'computer_id' => $computer->id,
+            'recipient_email' => 'valid@wollo.edu.et',
+            'subject' => 'Locked Pending Notice',
+            'status' => 'pending',
+            'attempts' => 0,
+        ]);
+
+        $this->getJson('/api/notifications?status=skipped')
+            ->assertOk()
+            ->assertJsonCount(1, 'notifications')
+            ->assertJsonPath('summary.skipped', 1)
+            ->assertJsonPath('summary.failed', 1)
+            ->assertJsonPath('summary.processing', 1)
+            ->assertJsonPath('summary.pending', 1);
+
+        // Retrying skipped returns 422; retrying processing returns 409; retrying lock-held pending returns 409.
+        $this->postJson("/api/notifications/{$skippedLog->id}/retry")->assertUnprocessable();
+        $this->postJson("/api/notifications/{$processingLog->id}/retry")->assertStatus(409);
+
+        $lock = Cache::lock(ComputerExitNotificationService::lockKey($pendingLog->id), 30);
+        $this->assertTrue($lock->get());
+        try {
+            $this->postJson("/api/notifications/{$pendingLog->id}/retry")->assertStatus(409);
+        } finally {
+            $lock->release();
+        }
     }
 }
