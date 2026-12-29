@@ -83,8 +83,8 @@ export default function AppShell({
       >
         <div>
           <div
-            className={`py-5 border-b border-white/10 ${
-              collapsed ? 'px-4 md:px-0 flex md:justify-center' : 'px-5'
+            className={`h-[68px] flex items-center border-b border-white/10 ${
+              collapsed ? 'px-4 md:px-0 md:justify-center' : 'px-5'
             }`}
           >
             <Link
@@ -205,7 +205,7 @@ export default function AppShell({
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] px-6 py-3 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-[68px] bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] px-6 flex items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
             <button
               type="button"
