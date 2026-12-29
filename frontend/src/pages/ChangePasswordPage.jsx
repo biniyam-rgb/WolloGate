@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { ButtonSpinner } from '../components/LoadingUI';
 import PasswordInput from '../components/PasswordInput';
+import PasswordStrengthHint from '../components/PasswordStrengthHint';
+import { validateStrongPassword } from '../lib/passwordValidation';
 import ProtectedPhoto from '../components/ProtectedPhoto';
 import { useAuth } from '../context/authContext';
 import { useDisplayPreferences } from '../context/displayPreferencesContext';
@@ -109,6 +111,12 @@ export default function ChangePasswordPage() {
   async function handlePasswordSubmit(event) {
     event.preventDefault();
     setPasswordFeedback({ type: '', text: '' });
+
+    const strengthError = validateStrongPassword(password);
+    if (strengthError) {
+      setPasswordFeedback({ type: 'error', text: strengthError });
+      return;
+    }
 
     if (password !== passwordConfirmation) {
       setPasswordFeedback({ type: 'error', text: 'New password and confirmation do not match.' });
@@ -318,6 +326,7 @@ export default function ChangePasswordPage() {
             </label>
             <PasswordInput
               required
+              maxLength={128}
               placeholder="Enter current password"
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
@@ -327,16 +336,18 @@ export default function ChangePasswordPage() {
 
           <div>
             <label className="block text-sm font-medium text-slate-700">
-              New Password (min 8 characters)
+              New Password (strong password required)
             </label>
             <PasswordInput
               required
               minLength={8}
-              placeholder="Enter new password (min 8 chars)"
+              maxLength={128}
+              placeholder="e.g. Campus@2026"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
+            <PasswordStrengthHint password={password} />
           </div>
 
           <div>
@@ -346,6 +357,7 @@ export default function ChangePasswordPage() {
             <PasswordInput
               required
               minLength={8}
+              maxLength={128}
               placeholder="Repeat new password"
               value={passwordConfirmation}
               onChange={(e) => setPasswordConfirmation(e.target.value)}

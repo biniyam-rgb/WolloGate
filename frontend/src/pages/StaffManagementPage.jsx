@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { TableSkeletonRows } from '../components/LoadingUI';
 import PasswordInput from '../components/PasswordInput';
+import PasswordStrengthHint from '../components/PasswordStrengthHint';
+import { validateStrongPassword } from '../lib/passwordValidation';
 import RowActionsMenu from '../components/RowActionsMenu';
 import { useAuth } from '../context/authContext';
 import { apiRequest } from '../lib/api';
@@ -86,6 +88,12 @@ export default function StaffManagementPage() {
     event.preventDefault();
     setFeedback({ type: '', text: '' });
 
+    const strengthError = validateStrongPassword(createForm.password);
+    if (strengthError) {
+      setFeedback({ type: 'error', text: strengthError });
+      return;
+    }
+
     if (createForm.password !== createForm.password_confirmation) {
       setFeedback({ type: 'error', text: 'Password and confirmation do not match.' });
       return;
@@ -168,6 +176,12 @@ export default function StaffManagementPage() {
   async function handleResetPassword(event) {
     event.preventDefault();
     setFeedback({ type: '', text: '' });
+
+    const strengthError = validateStrongPassword(resetForm.password);
+    if (strengthError) {
+      setFeedback({ type: 'error', text: strengthError });
+      return;
+    }
 
     if (resetForm.password !== resetForm.password_confirmation) {
       setFeedback({ type: 'error', text: 'New password and confirmation do not match.' });
@@ -351,12 +365,14 @@ export default function StaffManagementPage() {
                 id="staff-create-password"
                 required
                 minLength={8}
+                maxLength={128}
                 autoComplete="new-password"
-                placeholder="Min 8 characters"
+                placeholder="e.g. Campus@2026"
                 value={createForm.password}
                 onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
+              <PasswordStrengthHint password={createForm.password} />
             </div>
 
             <div>
@@ -367,6 +383,7 @@ export default function StaffManagementPage() {
                 id="staff-create-password-confirm"
                 required
                 minLength={8}
+                maxLength={128}
                 autoComplete="new-password"
                 placeholder="Repeat password"
                 value={createForm.password_confirmation}
@@ -496,24 +513,31 @@ export default function StaffManagementPage() {
             Setting a new password will immediately revoke all active login sessions for this account.
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
-            <PasswordInput
-              required
-              minLength={8}
-              placeholder="New Password"
-              value={resetForm.password}
-              onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            />
-            <PasswordInput
-              required
-              minLength={8}
-              placeholder="Confirm New Password"
-              value={resetForm.password_confirmation}
-              onChange={(e) =>
-                setResetForm({ ...resetForm, password_confirmation: e.target.value })
-              }
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            />
+            <div>
+              <PasswordInput
+                required
+                minLength={8}
+                maxLength={128}
+                placeholder="New Password (e.g. Campus@2026)"
+                value={resetForm.password}
+                onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+              <PasswordStrengthHint password={resetForm.password} />
+            </div>
+            <div>
+              <PasswordInput
+                required
+                minLength={8}
+                maxLength={128}
+                placeholder="Confirm New Password"
+                value={resetForm.password_confirmation}
+                onChange={(e) =>
+                  setResetForm({ ...resetForm, password_confirmation: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
           </div>
           <div className="flex justify-end gap-2">
             <button
