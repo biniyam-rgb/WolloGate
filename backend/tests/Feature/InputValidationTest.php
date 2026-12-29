@@ -110,4 +110,77 @@ class InputValidationTest extends TestCase
             ],
         ])->assertUnprocessable()->assertJsonValidationErrors('settings.0.key');
     }
+
+    public function test_weak_passwords_are_rejected_across_create_change_and_reset_endpoints(): void
+    {
+        $this->seed([
+            RolePermissionSeeder::class,
+            AcademicStatusSeeder::class,
+            SystemSettingSeeder::class,
+        ]);
+
+        $adminRole = Role::where('slug', 'admin')->firstOrFail();
+        $itRole = Role::where('slug', 'it_officer')->firstOrFail();
+        $admin = User::factory()->create([
+            'role_id' => $adminRole->id,
+            'password' => 'CurrentPass123!',
+        ]);
+        $itOfficer = User::factory()->create([
+            'role_id' => $itRole->id,
+            'password' => 'OldOfficer123!',
+        ]);
+
+        $this->actingAs($admin)->withHeaders($this->spaHeaders);
+
+        $weakPasswords = [
+            'Ab1!a',          // too short (< 8)
+            'password123!',   // no uppercase
+            'PASSWORD123!',   // no lowercase
+            'Password!!!',    // no number
+            'Password123',    // no symbol
+        ];
+
+        foreach ($weakPasswords as $weak) {
+            $this->postJson('/api/users', [
+                'name' => 'Weak Staff',
+                'username' => 'weak_staff',
+                'email' => 'weak@wollo.edu.et',
+                'role_id' => $itRole->id,
+                'password' => $weak,
+                'password_confirmation' => $weak,
+            ])->assertUnprocessable()->assertJsonValidationErrors('password');
+
+            $this->postJson('/api/password/change', [
+                'current_password' => 'CurrentPass123!',
+                'password' => $weak,
+                'password_confirmation' => $weak,
+            ])->assertUnprocessable()->assertJsonValidationErrors('password');
+
+            $this->postJson("/api/users/{$itOfficer->id}/reset-password", [
+                'password' => $weak,
+                'password_confirmation' => $weak,
+            ])->assertUnprocessable()->assertJsonValidationErrors('password');
+        }
+
+        // Strong password succeeds on all three endpoints.
+        $this->postJson('/api/users', [
+            'name' => 'Strong Staff',
+            'username' => 'strong_staff',
+            'email' => 'strong@wollo.edu.et',
+            'role_id' => $itRole->id,
+            'password' => 'StrongPass123!',
+            'password_confirmation' => 'StrongPass123!',
+        ])->assertCreated();
+
+        $this->postJson("/api/users/{$itOfficer->id}/reset-password", [
+            'password' => 'NewOfficer123!',
+            'password_confirmation' => 'NewOfficer123!',
+        ])->assertOk();
+
+        $this->postJson('/api/password/change', [
+            'current_password' => 'CurrentPass123!',
+            'password' => 'NewAdmin123!',
+            'password_confirmation' => 'NewAdmin123!',
+        ])->assertOk();
+    }
 }
