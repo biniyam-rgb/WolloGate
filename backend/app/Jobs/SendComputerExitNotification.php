@@ -4,8 +4,10 @@ namespace App\Jobs;
 
 use App\Mail\ComputerExitAlertMail;
 use App\Models\NotificationLog;
+use App\Services\ComputerExitNotificationService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Throwable;
 
@@ -24,38 +26,57 @@ class SendComputerExitNotification implements ShouldQueue
 
     public function handle(): void
     {
-        $log = NotificationLog::find($this->notificationLogId);
-        if (! $log || $log->status === 'sent' || $log->status === 'skipped') {
+        $lock = Cache::lock(ComputerExitNotificationService::lockKey($this->notificationLogId), 30);
+        if (! $lock->get()) {
             return;
         }
 
-        $log->forceFill([
-            'attempts' => ((int) $log->attempts) + 1,
-            'last_attempted_at' => now(),
-        ])->save();
-
         try {
-            Mail::to($log->recipient_email)->send(new ComputerExitAlertMail($log));
+            $log = NotificationLog::find($this->notificationLogId);
+            if (! $log || in_array($log->status, ['sent', 'skipped'], true)) {
+                return;
+            }
+
+            if (! filter_var($log->recipient_email, FILTER_VALIDATE_EMAIL)) {
+                $log->forceFill([
+                    'status' => 'failed',
+                    'error_message' => 'Registered owner email address is invalid.',
+                ])->save();
+
+                return;
+            }
 
             $log->forceFill([
-                'status' => 'sent',
-                'sent_at' => now(),
-                'error_message' => null,
-            ])->save();
-        } catch (Throwable $e) {
-            $log->forceFill([
-                'status' => 'failed',
-                'error_message' => mb_substr($e->getMessage(), 0, 1000),
+                'status' => 'processing',
+                'attempts' => ((int) $log->attempts) + 1,
+                'last_attempted_at' => now(),
             ])->save();
 
-            throw $e;
+            try {
+                Mail::to($log->recipient_email)->send(new ComputerExitAlertMail($log));
+
+                $log->forceFill([
+                    'status' => 'sent',
+                    'sent_at' => now(),
+                    'error_message' => null,
+                ])->save();
+            } catch (Throwable $e) {
+                $log->forceFill([
+                    'status' => 'failed',
+                    'error_message' => mb_substr($e->getMessage(), 0, 1000),
+                ])->save();
+
+                throw $e;
+            }
+        } finally {
+            $lock->release();
         }
     }
 
     public function failed(Throwable $exception): void
     {
         $log = NotificationLog::find($this->notificationLogId);
-        if (! $log) {
+        if (! $log || $log->status === 'sent') {
             return;
         }
 
