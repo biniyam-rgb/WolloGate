@@ -24,6 +24,36 @@ const MANUAL_BLOCK_MESSAGE =
   'Manual typing and pasting are disabled in Barcode Scan. Use a barcode scanner, Upload Barcode, Use PC Camera, or switch to Manual ID Search.';
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Dead']);
 
+function normalizeManualStudentId(raw) {
+  const cleaned = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+
+  // Keep non-WU full IDs (e.g. ABC/1003/16) as typed if ever imported later.
+  if (/^[A-Za-z]+\//.test(cleaned) && !/^wu\//i.test(cleaned)) {
+    return cleaned.replace(/\s+/g, '').toUpperCase();
+  }
+
+  // Allow pasting a full WU ID without creating WU/WU/...
+  const withoutPrefix = cleaned.replace(/^wu[\s/-]+/i, '').trim();
+
+  // Separated ID and 2-digit batch (e.g. "1003 16", "1003/16", "1003-16", "850 15", "12345 16")
+  const separatedMatch = withoutPrefix.match(/^(\d+)[\s/-]+(\d{2})$/);
+  if (separatedMatch) {
+    return `WU/${separatedMatch[1]}/${separatedMatch[2]}`;
+  }
+
+  // Continuous digits (e.g. "100316" -> "WU/1003/16", "85015" -> "WU/850/15", "1234516" -> "WU/12345/16")
+  if (/^\d{5,}$/.test(withoutPrefix)) {
+    return `WU/${withoutPrefix.slice(0, -2)}/${withoutPrefix.slice(-2)}`;
+  }
+
+  if (/^wu\//i.test(cleaned)) {
+    return cleaned.replace(/\s+/g, '').toUpperCase();
+  }
+
+  return '';
+}
+
 export default function EntryVerificationPanel({
   checkpoint,
   initialCurfew = null,
@@ -221,6 +251,15 @@ export default function EntryVerificationPanel({
 
   async function handleLookup(event) {
     event.preventDefault();
+    if (method === 'manual_search') {
+      const normalized = normalizeManualStudentId(query);
+      if (!normalized) {
+        setActionError('Enter the student ID number and 2-digit batch (for example: 1003 16 or 100316).');
+        return;
+      }
+      await performLookup(normalized, 'manual_search');
+      return;
+    }
     await performLookup(query, method);
   }
 
@@ -523,69 +562,109 @@ export default function EntryVerificationPanel({
           </div>
         </div>
 
-        <form onSubmit={handleLookup} className="flex flex-col sm:flex-row gap-3">
-          <input
-            ref={inputRef}
-            id="student-scan-input"
-            type="text"
-            value={query}
-            readOnly={method === 'barcode'}
-            inputMode={method === 'barcode' ? 'none' : 'text'}
-            onChange={(e) => {
-              if (method === 'manual_search') {
-                setQuery(e.target.value);
-              }
-            }}
-            onKeyDown={handleBarcodeKeyDown}
-            onPaste={handleBarcodePasteOrDrop}
-            onDrop={handleBarcodePasteOrDrop}
-            placeholder={
-              method === 'barcode'
-                ? 'Scanner ready — scan barcode, upload image, or use camera'
-                : 'Enter student university ID (e.g. WU/1001/15)...'
-            }
-            autoComplete="off"
-            className={`flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15 ${
-              method === 'barcode' ? 'bg-slate-50 text-slate-800 cursor-default' : 'bg-white'
-            }`}
-          />
-          <button
-            type="submit"
-            disabled={lookingUp || uploadingBarcode || !query.trim()}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 disabled:cursor-not-allowed px-6 py-2.5 text-sm font-semibold text-white cursor-pointer whitespace-nowrap"
-          >
-            {lookingUp && <ButtonSpinner className="h-3.5 w-3.5 text-white" />}
-            {lookingUp ? 'Verifying…' : method === 'barcode' ? 'Verify' : 'Search'}
-          </button>
-          {method === 'barcode' && (
-            <>
+        <form onSubmit={handleLookup} className="space-y-2">
+          <div className="flex flex-col sm:flex-row gap-3">
+            {method === 'manual_search' ? (
+              <div className="flex-1 flex items-stretch rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:border-[#0f2942] focus-within:ring-2 focus-within:ring-[#0f2942]/15">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center select-none bg-slate-100 border-r border-slate-300 px-3.5 text-sm font-mono font-bold text-[#0f2942]"
+                >
+                  WU /
+                </span>
+                <input
+                  ref={inputRef}
+                  id="student-scan-input"
+                  type="text"
+                  maxLength={32}
+                  value={query}
+                  onChange={(e) => {
+                    setActionError('');
+                    setQuery(e.target.value);
+                  }}
+                  placeholder="Type ID & batch (e.g. 1003 16 or 100316)"
+                  autoComplete="off"
+                  className="flex-1 min-w-0 bg-white px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:outline-none"
+                />
+              </div>
+            ) : (
               <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/*"
-                onChange={handleBarcodeFileChange}
-                className="hidden"
-                aria-label="Upload barcode image"
+                ref={inputRef}
+                id="student-scan-input"
+                type="text"
+                value={query}
+                readOnly
+                inputMode="none"
+                onKeyDown={handleBarcodeKeyDown}
+                onPaste={handleBarcodePasteOrDrop}
+                onDrop={handleBarcodePasteOrDrop}
+                placeholder="Scanner ready — scan barcode, upload image, or use camera"
+                autoComplete="off"
+                className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm bg-slate-50 text-slate-800 cursor-default focus:border-[#0f2942] focus:outline-none focus:ring-2 focus:ring-[#0f2942]/15"
               />
-              <button
-                type="button"
-                disabled={lookingUp || uploadingBarcode}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2.5 text-sm font-semibold text-[#0f2942] cursor-pointer whitespace-nowrap"
-              >
-                {uploadingBarcode && <ButtonSpinner className="h-3.5 w-3.5 text-[#0f2942]" />}
-                {uploadingBarcode ? 'Reading…' : 'Upload Barcode'}
-              </button>
-              <button
-                type="button"
-                disabled={uploadingBarcode}
-                onClick={() => setCameraOpen((prev) => !prev)}
-                className="rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-[#0f2942] cursor-pointer whitespace-nowrap"
-              >
-                {cameraOpen ? 'Stop Camera' : 'Use PC Camera'}
-              </button>
-            </>
-          )}
+            )}
+            <button
+              type="submit"
+              disabled={lookingUp || uploadingBarcode || !query.trim()}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0f2942] hover:bg-[#173a5c] disabled:opacity-60 disabled:cursor-not-allowed px-6 py-2.5 text-sm font-semibold text-white cursor-pointer whitespace-nowrap"
+            >
+              {lookingUp && <ButtonSpinner className="h-3.5 w-3.5 text-white" />}
+              {lookingUp ? 'Verifying…' : method === 'barcode' ? 'Verify' : 'Search'}
+            </button>
+            {method === 'barcode' && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/*"
+                  onChange={handleBarcodeFileChange}
+                  className="hidden"
+                  aria-label="Upload barcode image"
+                />
+                <button
+                  type="button"
+                  disabled={lookingUp || uploadingBarcode}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2.5 text-sm font-semibold text-[#0f2942] cursor-pointer whitespace-nowrap"
+                >
+                  {uploadingBarcode && <ButtonSpinner className="h-3.5 w-3.5 text-[#0f2942]" />}
+                  {uploadingBarcode ? 'Reading…' : 'Upload Barcode'}
+                </button>
+                <button
+                  type="button"
+                  disabled={uploadingBarcode}
+                  onClick={() => setCameraOpen((prev) => !prev)}
+                  className="rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-[#0f2942] cursor-pointer whitespace-nowrap"
+                >
+                  {cameraOpen ? 'Stop Camera' : 'Use PC Camera'}
+                </button>
+              </>
+            )}
+          </div>
+
+          {method === 'manual_search' && (() => {
+            const preview = normalizeManualStudentId(query);
+            if (preview) {
+              return (
+                <p className="text-xs text-slate-600">
+                  Will verify:{' '}
+                  <span className="font-mono font-bold text-[#0f2942]">{preview}</span>
+                </p>
+              );
+            }
+            if (/^\d{1,4}$/.test(query.trim())) {
+              return (
+                <p className="text-xs text-amber-700">
+                  Add the 2-digit batch number (for example: <span className="font-mono font-semibold">1003 16</span> or <span className="font-mono font-semibold">100316</span>).
+                </p>
+              );
+            }
+            return (
+              <p className="text-xs text-slate-500">
+                Type just the ID number and batch with or without a space (e.g. <span className="font-mono">1003 16</span>, <span className="font-mono">100316</span>, or <span className="font-mono">1003/16</span>). <span className="font-mono">WU/</span> is added automatically.
+              </p>
+            );
+          })()}
         </form>
 
         {method === 'barcode' && scanBlockedHint && (
