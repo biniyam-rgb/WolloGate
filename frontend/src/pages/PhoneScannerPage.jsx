@@ -407,6 +407,7 @@ export default function PhoneScannerPage() {
             <form onSubmit={handleManualSubmit} className="flex gap-2">
               <input
                 type="text"
+                maxLength={255}
                 value={manualValue}
                 onChange={(e) => setManualValue(e.target.value)}
                 placeholder={

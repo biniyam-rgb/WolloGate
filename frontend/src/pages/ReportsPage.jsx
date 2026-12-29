@@ -438,6 +438,7 @@ export default function ReportsPage() {
         >
           <input
             type="text"
+            maxLength={120}
             value={filters.search}
             onChange={(e) => setFilters({ ...filters, search: e.target.value })}
             placeholder="Search ID, name, serial..."
@@ -523,6 +524,7 @@ export default function ReportsPage() {
 
           <input
             type="date"
+            max={filters.date_to || undefined}
             value={filters.date_from}
             onChange={(e) => setFilters({ ...filters, date_from: e.target.value })}
             aria-label="Date from"
@@ -530,6 +532,7 @@ export default function ReportsPage() {
           />
           <input
             type="date"
+            min={filters.date_from || undefined}
             value={filters.date_to}
             onChange={(e) => setFilters({ ...filters, date_to: e.target.value })}
             aria-label="Date to"
@@ -840,6 +843,7 @@ export default function ReportsPage() {
               <textarea
                 id="review-note"
                 rows={3}
+                maxLength={1000}
                 value={reviewForm.late_review_note}
                 onChange={(e) => setReviewForm({ ...reviewForm, late_review_note: e.target.value })}
                 placeholder="e.g. Verbal warning given; dorm proctor notified."

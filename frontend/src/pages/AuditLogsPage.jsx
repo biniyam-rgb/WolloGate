@@ -95,6 +95,7 @@ export default function AuditLogsPage() {
         >
           <input
             type="text"
+            maxLength={120}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search action, reason, target, or IP..."
@@ -114,6 +115,7 @@ export default function AuditLogsPage() {
           </select>
           <input
             type="date"
+            max={dateTo || undefined}
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
             aria-label="Date from"
@@ -121,6 +123,7 @@ export default function AuditLogsPage() {
           />
           <input
             type="date"
+            min={dateFrom || undefined}
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
             aria-label="Date to"

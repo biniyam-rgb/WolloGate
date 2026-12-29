@@ -742,6 +742,7 @@ export default function ComputersPage() {
             <form onSubmit={handleLookupSubmit} className="flex flex-col sm:flex-row gap-3">
               <input
                 type="text"
+                maxLength={255}
                 value={serialQuery}
                 onChange={(e) => setSerialQuery(e.target.value)}
                 placeholder="Enter or scan computer serial number (e.g. SN-ABC-123 or WG-PC-0001)..."
@@ -1411,6 +1412,7 @@ export default function ComputersPage() {
             >
               <input
                 type="text"
+                maxLength={120}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search by serial number, code, brand, or student..."

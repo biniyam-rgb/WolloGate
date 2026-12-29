@@ -297,6 +297,8 @@ export default function StudentsPage() {
                 <input
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={64}
                   placeholder="Student Number *"
                   value={editStudentForm.student_number}
                   onChange={(e) =>
@@ -307,6 +309,8 @@ export default function StudentsPage() {
                 <input
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={255}
                   placeholder="Full Name *"
                   value={editStudentForm.full_name}
                   onChange={(e) =>
@@ -316,6 +320,7 @@ export default function StudentsPage() {
                 />
                 <input
                   type="email"
+                  maxLength={255}
                   placeholder="Email"
                   value={editStudentForm.email}
                   onChange={(e) =>
@@ -325,6 +330,7 @@ export default function StudentsPage() {
                 />
                 <input
                   type="text"
+                  maxLength={255}
                   placeholder="Department"
                   value={editStudentForm.department}
                   onChange={(e) =>
@@ -334,6 +340,7 @@ export default function StudentsPage() {
                 />
                 <input
                   type="text"
+                  maxLength={255}
                   placeholder="College / Faculty"
                   value={editStudentForm.faculty_college}
                   onChange={(e) =>
@@ -356,6 +363,7 @@ export default function StudentsPage() {
                 </select>
                 <input
                   type="text"
+                  maxLength={500}
                   placeholder="Reason for update / status change"
                   value={editStudentForm.reason}
                   onChange={(e) =>
@@ -435,6 +443,7 @@ export default function StudentsPage() {
             >
               <input
                 type="text"
+                maxLength={120}
                 value={studentSearch}
                 onChange={(e) => setStudentSearch(e.target.value)}
                 placeholder="Search by university ID, name, email, or department..."
