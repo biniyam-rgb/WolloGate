@@ -12,7 +12,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Password;
 
 class StaffController extends Controller
 {
@@ -92,7 +91,7 @@ class StaffController extends Controller
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'phone' => ValidationRules::phone(),
             'role_id' => ['required', 'integer', 'exists:roles,id'],
-            'password' => ['required', 'confirmed', Password::min(8)],
+            'password' => ValidationRules::strongPassword(),
         ], ValidationRules::messages());
 
         $role = Role::findOrFail($validated['role_id']);
@@ -277,8 +276,8 @@ class StaffController extends Controller
     public function resetPassword(Request $request, User $user): JsonResponse
     {
         $validated = $request->validate([
-            'password' => ['required', 'confirmed', Password::min(8)],
-        ]);
+            'password' => ValidationRules::strongPassword(),
+        ], ValidationRules::messages());
 
         $user->forceFill([
             'password' => Hash::make($validated['password']),

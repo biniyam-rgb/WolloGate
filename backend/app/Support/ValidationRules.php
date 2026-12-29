@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Validation\Rules\Password;
+
 class ValidationRules
 {
     public const PHONE_REGEX = '/^\+?[0-9][0-9\s\-()]{6,19}$/';
@@ -22,6 +24,26 @@ class ValidationRules
     public static function serialNumber(): array
     {
         return ['required', 'string', 'min:2', 'max:120', 'regex:'.self::SERIAL_REGEX];
+    }
+
+    /**
+     * Strong offline-safe password policy enforced whenever passwords are created, changed, or reset.
+     *
+     * @return array<int, mixed>
+     */
+    public static function strongPassword(): array
+    {
+        return [
+            'required',
+            'string',
+            'confirmed',
+            'max:128',
+            Password::min(8)
+                ->mixedCase()
+                ->letters()
+                ->numbers()
+                ->symbols(),
+        ];
     }
 
     /**

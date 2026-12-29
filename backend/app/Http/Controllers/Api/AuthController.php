@@ -13,7 +13,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rules\Password;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AuthController extends Controller
@@ -25,7 +24,7 @@ class AuthController extends Controller
         $validated = $request->validate([
             'login' => ['required_without:email', 'string', 'max:255'],
             'email' => ['required_without:login', 'string', 'max:255'],
-            'password' => ['required', 'string'],
+            'password' => ['required', 'string', 'max:128'],
             'remember' => ['sometimes', 'boolean'],
         ]);
 
@@ -253,9 +252,9 @@ class AuthController extends Controller
     public function changePassword(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'current_password' => ['required', 'string', 'current_password'],
-            'password' => ['required', 'confirmed', Password::min(8)],
-        ]);
+            'current_password' => ['required', 'string', 'max:128', 'current_password'],
+            'password' => ValidationRules::strongPassword(),
+        ], ValidationRules::messages());
 
         $user = $request->user();
         $user->forceFill([
