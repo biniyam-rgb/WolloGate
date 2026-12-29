@@ -267,7 +267,7 @@ class DashboardController extends Controller
                         ? "{$failedNotifications} failed"
                         : ($pendingNotifications > 0 ? "{$pendingNotifications} queued" : 'Healthy'),
                     'status' => $failedNotifications > 0 ? 'warning' : 'ok',
-                    'to' => null,
+                    'to' => '/computers?tab=notifications',
                 ],
                 [
                     'id' => 'active-checkpoints',
@@ -326,15 +326,19 @@ class DashboardController extends Controller
             $needsAttention[] = [
                 'id' => 'failed-notifications',
                 'label' => "{$failedNotifications} exit email notification(s) failed",
-                'to' => null,
+                'to' => $isFullDashboard ? '/computers?tab=notifications' : null,
                 'tone' => 'danger',
             ];
         }
         if ($pendingNotifications > 0) {
+            $queueDriver = config('queue.default', 'sync');
+            $hint = $queueDriver === 'sync'
+                ? 'configure SMTP in .env and run php artisan wollogate:send-pending-emails'
+                : 'run php artisan queue:work';
             $needsAttention[] = [
                 'id' => 'pending-notifications',
-                'label' => "{$pendingNotifications} exit email notification(s) queued in jobs (run php artisan queue:work)",
-                'to' => null,
+                'label' => "{$pendingNotifications} exit email notification(s) pending delivery ({$hint})",
+                'to' => $isFullDashboard ? '/computers?tab=notifications' : null,
                 'tone' => 'warning',
             ];
         }

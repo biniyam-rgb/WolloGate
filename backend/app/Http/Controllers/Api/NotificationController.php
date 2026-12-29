@@ -19,7 +19,7 @@ class NotificationController extends Controller
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'status' => ['nullable', 'string', Rule::in(['pending', 'sent', 'failed'])],
+            'status' => ['nullable', 'string', Rule::in(['pending', 'processing', 'sent', 'skipped', 'failed'])],
             'search' => ['nullable', 'string', 'max:120'],
         ]);
 
@@ -48,10 +48,22 @@ class NotificationController extends Controller
             });
         }
 
-        $items = $query->limit(50)->get()->map(fn (NotificationLog $log) => $this->formatNotification($log));
+        $items = $query->limit(100)->get()->map(fn (NotificationLog $log) => $this->formatNotification($log));
+        $statusCounts = NotificationLog::query()
+            ->selectRaw('status, COUNT(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
 
         return response()->json([
             'notifications' => $items,
+            'summary' => [
+                'total' => (int) $statusCounts->sum(),
+                'sent' => (int) ($statusCounts['sent'] ?? 0),
+                'pending' => (int) ($statusCounts['pending'] ?? 0),
+                'processing' => (int) ($statusCounts['processing'] ?? 0),
+                'skipped' => (int) ($statusCounts['skipped'] ?? 0),
+                'failed' => (int) ($statusCounts['failed'] ?? 0),
+            ],
         ]);
     }
 
@@ -63,6 +75,18 @@ class NotificationController extends Controller
             ], 422);
         }
 
+        if ($notificationLog->status === 'skipped') {
+            return response()->json([
+                'message' => 'Skipped notifications cannot be retried.',
+            ], 422);
+        }
+
+        if ($notificationLog->status === 'processing') {
+            return response()->json([
+                'message' => 'This email notification is already being processed.',
+            ], 409);
+        }
+
         if (! filter_var($notificationLog->recipient_email, FILTER_VALIDATE_EMAIL)) {
             return response()->json([
                 'message' => 'Cannot retry notification without a valid recipient email address.',
@@ -70,6 +94,12 @@ class NotificationController extends Controller
         }
 
         $updated = $this->notificationService->retry($notificationLog);
+        if (! $updated) {
+            return response()->json([
+                'message' => 'This email notification is already being processed by another retry request.',
+            ], 409);
+        }
+
         $updated->load([
             'computer:id,registration_code,serial_number,brand,model',
             'computerMovement:id,movement_type,movement_time,checkpoint_id',
