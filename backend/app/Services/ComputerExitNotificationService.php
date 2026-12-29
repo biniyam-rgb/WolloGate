@@ -8,10 +8,15 @@ use App\Models\ComputerMovement;
 use App\Models\NotificationLog;
 use App\Models\SystemSetting;
 use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 class ComputerExitNotificationService
 {
+    private const DUPLICATE_EXIT_WINDOW_SECONDS = 60;
+
     public function queueExitNotification(
         ComputerMovement $movement,
         Computer $computer,
@@ -21,13 +26,37 @@ class ComputerExitNotificationService
             return null;
         }
 
+        // Application-level duplicate check for the exact movement record.
+        $existingForMovement = NotificationLog::query()
+            ->where('computer_movement_id', $movement->id)
+            ->first();
+        if ($existingForMovement) {
+            return $existingForMovement;
+        }
+
+        // Resolve owner strictly from the computer's own ownership relationship.
         $computer->loadMissing(['student', 'staffMember']);
         $movement->loadMissing(['checkpoint', 'officer']);
 
-        $owner = $computer->owner();
-        $recipientEmail = $computer->owner_email && trim((string) $computer->owner_email) !== ''
-            ? trim((string) $computer->owner_email)
-            : ($owner?->email ? trim((string) $owner->email) : '');
+        $owner = null;
+        $ownerIdentifier = '';
+        if ($computer->owner_type === 'staff' && $computer->staff_member_id) {
+            $candidate = $computer->staffMember;
+            if ($candidate && (int) $candidate->id === (int) $computer->staff_member_id) {
+                $owner = $candidate;
+                $ownerIdentifier = (string) ($candidate->staff_number ?? "STF-{$computer->staff_member_id}");
+            }
+        } elseif ($computer->owner_type === 'student' && $computer->student_id) {
+            $candidate = $computer->student;
+            if ($candidate && (int) $candidate->id === (int) $computer->student_id) {
+                $owner = $candidate;
+                $ownerIdentifier = (string) ($candidate->student_number ?? '');
+            }
+        }
+
+        $configuredOwnerEmail = trim((string) ($computer->owner_email ?? ''));
+        $linkedOwnerEmail = $owner?->email ? trim((string) $owner->email) : '';
+        $recipientEmail = $configuredOwnerEmail !== '' ? $configuredOwnerEmail : $linkedOwnerEmail;
 
         $timezone = SystemSetting::campusTimezone();
         $formattedTime = $movement->movement_time
@@ -36,9 +65,7 @@ class ComputerExitNotificationService
 
         $payload = [
             'owner_name' => $owner?->full_name ?? 'Owner',
-            'owner_identifier' => $computer->owner_type === 'staff'
-                ? ($owner?->staff_number ?? "STF-{$computer->staff_member_id}")
-                : ($owner?->student_number ?? ''),
+            'owner_identifier' => $ownerIdentifier,
             'registration_code' => $computer->registration_code,
             'serial_number' => $computer->serial_number,
             'brand_model' => trim("{$computer->brand} {$computer->model}"),
@@ -56,7 +83,7 @@ class ComputerExitNotificationService
         $isEnabled = $notificationsEnabled === null || ! in_array(strtolower((string) $notificationsEnabled), ['0', 'false', 'off', 'no'], true);
 
         if (! $isEnabled) {
-            return NotificationLog::create([
+            return $this->createNotificationLog([
                 'computer_movement_id' => $movement->id,
                 'computer_id' => $computer->id,
                 'triggered_by_user_id' => $actor?->id,
@@ -71,8 +98,24 @@ class ComputerExitNotificationService
             ]);
         }
 
+        if ($owner === null && $configuredOwnerEmail === '') {
+            return $this->createNotificationLog([
+                'computer_movement_id' => $movement->id,
+                'computer_id' => $computer->id,
+                'triggered_by_user_id' => $actor?->id,
+                'channel' => 'email',
+                'recipient_type' => $computer->owner_type,
+                'recipient_email' => 'missing',
+                'subject' => $subject,
+                'payload' => $payload,
+                'status' => 'failed',
+                'attempts' => 0,
+                'error_message' => 'Registered computer owner record could not be verified.',
+            ]);
+        }
+
         if ($recipientEmail === '') {
-            return NotificationLog::create([
+            return $this->createNotificationLog([
                 'computer_movement_id' => $movement->id,
                 'computer_id' => $computer->id,
                 'triggered_by_user_id' => $actor?->id,
@@ -87,7 +130,41 @@ class ComputerExitNotificationService
             ]);
         }
 
-        $log = NotificationLog::create([
+        if (! filter_var($recipientEmail, FILTER_VALIDATE_EMAIL)) {
+            return $this->createNotificationLog([
+                'computer_movement_id' => $movement->id,
+                'computer_id' => $computer->id,
+                'triggered_by_user_id' => $actor?->id,
+                'channel' => 'email',
+                'recipient_type' => $computer->owner_type,
+                'recipient_email' => $recipientEmail,
+                'subject' => $subject,
+                'payload' => $payload,
+                'status' => 'failed',
+                'attempts' => 0,
+                'error_message' => 'Registered owner email address is invalid.',
+            ]);
+        }
+
+        // Prevent duplicate emails when the same computer exit is submitted multiple times quickly.
+        $recentDuplicate = NotificationLog::query()
+            ->where('computer_id', $computer->id)
+            ->where('recipient_email', $recipientEmail)
+            ->whereIn('status', ['pending', 'processing', 'sent'])
+            ->where('created_at', '>=', now()->subSeconds(self::DUPLICATE_EXIT_WINDOW_SECONDS))
+            ->whereHas('computerMovement', function ($q) use ($movement): void {
+                $q->where('checkpoint_id', $movement->checkpoint_id)
+                    ->where('movement_type', 'exit')
+                    ->where('is_valid_movement', true);
+            })
+            ->latest('id')
+            ->first();
+
+        if ($recentDuplicate) {
+            return $recentDuplicate;
+        }
+
+        $log = $this->createNotificationLog([
             'computer_movement_id' => $movement->id,
             'computer_id' => $computer->id,
             'triggered_by_user_id' => $actor?->id,
@@ -100,17 +177,66 @@ class ComputerExitNotificationService
             'attempts' => 0,
         ]);
 
+        if (! $log->wasRecentlyCreated) {
+            return $log;
+        }
+
         return $this->dispatchNotification($log);
     }
 
-    public function retry(NotificationLog $log): NotificationLog
+    /**
+     * Atomically claim and retry a notification without allowing concurrent duplicate sends.
+     */
+    public function retry(NotificationLog $log): ?NotificationLog
     {
-        $log->forceFill([
-            'status' => 'pending',
-            'error_message' => null,
-        ])->save();
+        $lock = Cache::lock(self::lockKey($log->id), 30);
+        if (! $lock->get()) {
+            return null;
+        }
 
-        return $this->dispatchNotification($log);
+        try {
+            $claimed = NotificationLog::query()
+                ->whereKey($log->id)
+                ->whereIn('status', ['pending', 'failed'])
+                ->update([
+                    'status' => 'processing',
+                    'error_message' => null,
+                    'last_attempted_at' => now(),
+                ]);
+        } finally {
+            $lock->release();
+        }
+
+        if ($claimed === 0) {
+            return null;
+        }
+
+        return $this->dispatchNotification($log->fresh());
+    }
+
+    public static function lockKey(int $notificationId): string
+    {
+        return "notification_send:{$notificationId}";
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    private function createNotificationLog(array $attributes): NotificationLog
+    {
+        try {
+            return NotificationLog::create($attributes);
+        } catch (UniqueConstraintViolationException|QueryException $e) {
+            $movementId = $attributes['computer_movement_id'] ?? null;
+            if ($movementId) {
+                $existing = NotificationLog::where('computer_movement_id', $movementId)->first();
+                if ($existing) {
+                    return $existing;
+                }
+            }
+
+            throw $e;
+        }
     }
 
     /**
