@@ -5,8 +5,6 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicStatus;
 use App\Models\Computer;
-use App\Models\ComputerMovement;
-use App\Models\DataReconciliationLog;
 use App\Models\Student;
 use App\Models\StudentStatusHistory;
 use App\Models\StudentVerification;
